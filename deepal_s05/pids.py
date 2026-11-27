@@ -130,15 +130,18 @@ TEMP_SIGNALS = [
 # the BMS's A-40: with A-40 the idle motor read ~10 C above the pack every
 # time the car stood (45 vs 33 C after hours parked on, 41 vs 31 C at 6:29
 # after 3.5 h off in 23 C air), and a motor cools faster than the pack.
-# Still a candidate until it is seen at air temperature after a full night.
+# Confirmed for the motor (18-27 Nov 2026: eight cold starts after a night
+# parked read 26-28 C, the pack 26-30 C); the inverter still reads 5-10 C
+# above the pack then, so it stays a candidate.
 MOTOR_HEADER = "7A7"
 # Motor rpm per km/h shown on the speedometer: 6470 rpm at an 80 km/h
 # cruise (28 steady samples, 2026-10-16), about a 10.9:1 reduction on
 # 19-inch wheels. GPS speed is usually a few percent lower.
 RPM_PER_KMH = 80.9
 MOTOR_SIGNALS = [
-    Signal("motor_temp", "อุณหภูมิมอเตอร์", 0xFD0A, "C", 1, CANDIDATE,
-           lambda d, c: d[0] - 50, "สูตร A-50 (A-40 ร้อนกว่าแบตตอนจอดเสมอ) ยังรอยืนยัน",
+    Signal("motor_temp", "อุณหภูมิมอเตอร์", 0xFD0A, "C", 1, VALIDATED,
+           lambda d, c: d[0] - 50,
+           "สูตร A-50 ยืนยันแล้ว: สตาร์ทเช้าหลังจอดค้างคืน 8 ครั้ง = อุณหภูมิแบต",
            header=MOTOR_HEADER),
     Signal("inverter_temp", "อุณหภูมิอินเวอร์เตอร์", 0xFD1E, "C", 1,
            CANDIDATE, lambda d, c: d[0] - 50,

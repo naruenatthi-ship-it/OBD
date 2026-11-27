@@ -164,3 +164,15 @@ def test_recordings_cut_by_a_power_loss_still_read(tmp_path):
     rows = predict.read_drive(str(tmp_path), days=100000)
     assert [r["soc"] for r in rows] == ["90", "91"]
     assert len(visual.read_csv(str(path))) == 2
+
+
+def test_read_drive_drops_a_row_joined_by_a_power_cut(tmp_path):
+    # the cut row's fields shift the next row's values into the wrong
+    # columns: such a line is longer than the header and is left out
+    (tmp_path / "drive_20261120.csv").write_text(
+        "time,soc,odometer_km,motor_temp\n"
+        "2026-11-20T07:30:00,50,47900.0,30\n"
+        "2026-11-20T07:30:05,50,47\0\0" "2026-11-20T07:30:10,50,47900.1,31\n"
+        "2026-11-20T07:30:20,51,47900.2,32\n")
+    rows = predict.read_drive(str(tmp_path), days=3650)
+    assert [r["motor_temp"] for r in rows] == ["30", "32"]

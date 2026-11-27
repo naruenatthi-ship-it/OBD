@@ -102,6 +102,12 @@ def read_drive(folder, patterns=("drive_*.csv",), days=90, cell_every=10):
         try:
             with open(p, newline="", encoding="utf-8", errors="replace") as f:
                 for n, r in enumerate(csv.DictReader(snapshot.no_nul(f))):
+                    if None in r:
+                        # more fields than the header: a row cut by a power
+                        # cut joined to the next, its values in the wrong
+                        # columns (20 Nov: odometer 48,391 km "driven",
+                        # motor 396 C)
+                        continue
                     slim = {k: r.get(k) for k in SLIM_KEYS if r.get(k)}
                     soc = num(r.get("soc"))
                     if n % cell_every == 0 or (soc is not None and soc >= 95):
