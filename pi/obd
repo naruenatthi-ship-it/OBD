@@ -206,7 +206,7 @@ vps_sync() {
     # so drives recorded without internet go up the next time there is.
     # Scans and job logs can hold ECU identifiers: they stay on the Pi
     if rsync -az -e "$rsh" --exclude 'scan_*' --exclude '*.log' \
-            --exclude 'predict_state.json' --exclude '.vps_*' \
+            --exclude 'predict_state.json' --exclude '.discovery.db*' --exclude '.vps_*' \
             "$DATA/" "$VPS_HOST:$VPS_DIR/data/" &&
         rsync -az --delete -e "$rsh" --exclude '__pycache__' \
             "$APP/" "$VPS_HOST:$VPS_DIR/app/" &&

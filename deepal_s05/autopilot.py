@@ -74,7 +74,7 @@ def survey_lengths(data_dir):
     try:
         return {k: len(v) for k, v in reverse.read_scan(
             os.path.join(data_dir, "survey_results.csv")).items()}
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, AttributeError):
         return {}
 
 
@@ -156,7 +156,7 @@ class WatchReader:
             out["did_%s_%s" % k] = got[did].hex().upper()
         return True
 
-    def _read_one(self, elm, key, out):
+    def read_one(self, elm, key, out):
         try:
             out["did_%s_%s" % key] = elm.read_did(
                 key[0], int(key[1], 16)).hex().upper()
@@ -197,7 +197,7 @@ class WatchReader:
                 size += n
             if not self._read_batch(elm, batch, out):
                 for key in batch:
-                    self._read_one(elm, key, out)
+                    self.read_one(elm, key, out)
             k += len(batch)
         self.rounds += 1
         if self.pos_path and self.rounds % WATCH_SAVE_EVERY == 0:
@@ -295,6 +295,14 @@ class Autopilot:
         self.watch_mtime = self.watch_file_mtime()
         keys = load_watch(data_dir, private) if watch is None else watch
         self.watch = self.make_watch(keys)
+        os.makedirs(data_dir, exist_ok=True)
+        self.discovery = None
+        if self.watch_from_file and getattr(vehicle, "key", None) == "deepal-s05":
+            try:
+                from .discovery import Discovery
+                self.discovery = Discovery(data_dir, vehicle, private)
+            except Exception:
+                self.discovery_error()
         self.tyres = tyres.Monitor(data_dir, clock) if any(
             s.key == "motor_rpm" for s in signals) else None
         self.baselines = baselines or {}  # usual values, from checkups
@@ -306,7 +314,6 @@ class Autopilot:
         self.last_rest_log = None
         self.drive_log = None
         self.drive_log_day = None
-        os.makedirs(data_dir, exist_ok=True)
         self.survey = survey.Survey(data_dir, private, clock)
         self.still_since = None
         self.charging = False       # charging with the car off
@@ -437,6 +444,42 @@ class Autopilot:
                            lengths=survey_lengths(self.data_dir),
                            clock=self.clock)
 
+    def discovery_error(self):
+        # Neither a full card nor a damaged cache may stop the drive log.
+        traceback.print_exc()
+        self.discovery = None
+        self.state.update(discovery={"error": "พักการวิเคราะห์อัตโนมัติ"
+                                     "ชั่วคราว ยังบันทึกการขับตามปกติ"})
+
+    def discovery_keys(self, pace):
+        if not self.discovery or pace or self.watch_mtime is not None:
+            return []
+        if self.survey.load() and (self.survey.state["paused"] or
+                                   self.survey.state["pause_until_wake"]):
+            return []
+        try:
+            # Pick up newly answered DIDs without waiting for a Pi restart.
+            if self.watch.rounds and self.watch.rounds % 60 == 0:
+                self.watch.lengths = survey_lengths(self.data_dir)
+            excluded = set(self.watch.keys) | self.watch.refused
+            return self.discovery.select(self.watch.lengths, excluded)
+        except Exception:
+            self.discovery_error()
+            return []
+
+    def learn(self, extra=None):
+        """Flush pending samples on sleep or service shutdown."""
+        if not self.discovery:
+            return
+        try:
+            if extra is None:
+                self.discovery.save()
+            else:
+                self.discovery.observe(self.last_values, extra)
+                self.state.update(discovery=self.discovery.report())
+        except Exception:
+            self.discovery_error()
+
     def watch_pace(self, now):
         """Watch DIDs per round: many more while a switch test runs (a mark
         was made on the /mark page in the last FOCUS_S seconds)."""
@@ -481,6 +524,8 @@ class Autopilot:
                 self.survey.set(pause_until_wake=False)
             if self.watch is not None:
                 self.watch.wake()
+            if self.discovery:
+                self.discovery.wake()
         try:
             snap = snapshot.take(self.elm, self.signals, self.arrays,
                                  self.capacity, slow=self.slow)
@@ -503,11 +548,22 @@ class Autopilot:
         logged = snap
         self.reload_watch()
         if self.watch is not None:
+            extra = {}
             lap = self.watch.lap_s
             try:
-                extra = self.watch.round(self.elm, self.watch_pace(now))
+                pace = self.watch_pace(now)
+                selected = self.discovery_keys(pace)
+                extra = self.watch.round(self.elm, pace or
+                                         WATCH_PER_ROUND - len(selected))
+                # Rotating keys go only to the learner. Adding them as CSV
+                # columns would rewrite the whole drive file every round.
+                if self.discovery and not pace:
+                    learned = dict(extra)
+                    for key in selected:
+                        self.watch.read_one(self.elm, key, learned)
+                    self.learn(learned)
             except (ElmError, OSError):
-                extra = {}  # the next round reconnects if it is gone
+                pass  # the next round reconnects if it is gone
             if self.watch.lap_s != lap:
                 # the switch test page times its steps on this
                 try:
@@ -611,6 +667,7 @@ class Autopilot:
             self.awake_since = None
             self.close_drive_log()
             self.survey.flush()
+            self.learn()
             self.run_predict()
         # the car slept: a survey paused by `obd stop` goes on next start
         if self.survey.load() and self.survey.state["pause_until_wake"]:
@@ -657,4 +714,5 @@ class Autopilot:
                 wait = self.retry
             stop.wait(wait)
         self.close_drive_log()
+        self.learn()
         self.disconnect()

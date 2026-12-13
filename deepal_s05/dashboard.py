@@ -1156,6 +1156,13 @@ HOME_BODY = """<main class="page">
 <div class="hm" id="hero"></div>
 </section>
 <div class="summary" id="summary"></div>
+<section class="card panel" id="discovery" hidden>
+<h2>ค้นหาค่ารถอัตโนมัติ</h2>
+<div class="meta" id="discoveryStatus"></div>
+<div id="discoveryMatches"></div>
+<details id="discoveryMore" hidden><summary>ดูผลที่เหลือ</summary>
+<div id="discoveryRest"></div></details>
+</section>
 <nav class="tabs" role="tablist" aria-label="รายละเอียด">
 <button role="tab" data-tab="cells" class="on">แรงดันเซลล์</button>
 <button role="tab" data-tab="temps">อุณหภูมิ</button>
@@ -1241,6 +1248,20 @@ function render(d) {
     sync.state === 'skip' ? ' · ไม่ส่งขึ้นเซิร์ฟเวอร์ตอนใช้ Hotspot' :
     ' · ส่งขึ้นเซิร์ฟเวอร์ไม่สำเร็จ ' + syncAt + ' (จะลองใหม่เอง)');
   document.getElementById('tabbar').hidden = !d.files;
+  var discovery = d.discovery;
+  document.getElementById('discovery').hidden = !discovery;
+  if (discovery) {
+    var matches = discovery.matches || [];
+    document.getElementById('discoveryStatus').textContent = discovery.error ||
+      'อ่านแล้ว ' + discovery.seen + ' รหัส · พบค่าที่เปลี่ยน ' + discovery.changing +
+      ' รหัส · ' + (matches.length ? 'ผลเบื้องต้น ยังไม่ยืนยัน' : 'กำลังเก็บข้อมูลเทียบกัน');
+    var results = matches.map(function(line){
+      return '<p class="note">' + esc(line) + '</p>';
+    });
+    document.getElementById('discoveryMatches').innerHTML = results.slice(0, 3).join('');
+    document.getElementById('discoveryMore').hidden = results.length <= 3;
+    document.getElementById('discoveryRest').innerHTML = results.slice(3).join('');
+  }
   document.getElementById('alerts').innerHTML = (d.alerts||[]).map(function(a){
     return '<div class="alert'+(a.level>=3?' crit':'')+'">'+esc(a.text)+'</div>';
   }).join('');
