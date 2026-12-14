@@ -44,7 +44,7 @@ test_port() {
     echo
     echo "ทดสอบอ่านค่าจากรถ..."
     sudo systemctl stop deepal-obd 2>/dev/null
-    cd /opt/deepal-obd && python3 -m deepal_s05 --port "$1" check
+    cd "${OBD_APP:-/opt/deepal-obd}" && python3 -m deepal_s05 --port "$1" check
     echo
     echo "ถ้าค่าขึ้นถูกต้อง เริ่มบริการ: sudo systemctl restart deepal-obd"
 }

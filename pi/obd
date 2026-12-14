@@ -80,7 +80,7 @@ usage() {
   pair             จับคู่กล่อง OBD ใหม่
   status           ดูว่าโหมดอัตโนมัติทำงานไหม + log ล่าสุด
   web              บอกที่อยู่หน้า dashboard
-  update           อัปเดตโปรแกรมจาก GitHub (ต้องต่อเน็ต)
+  update           อัปเดตแอปจาก GitHub โดยไม่ถามรหัส (ต้องต่อเน็ต)
   off              ปิดเครื่อง Pi (รอไฟเขียวดับก่อนถอดสาย)
   reboot           รีสตาร์ท Pi
   อื่นๆ            ส่งต่อให้โปรแกรมตรงๆ เช่น obd balance, obd record --note test
@@ -507,11 +507,7 @@ do_command() {
             cd "$DATA" && PYTHONPATH="$APP" python3 -m deepal_s05 cancompare \
                 "$a" "$b" ;;
         update)
-            local src
-            src=$(cat "$APP/.source" 2>/dev/null || echo "$HOME/OBD")
-            cd "$src" && git pull && bash pi/install.sh &&
-                as_root "$SYSTEMCTL" restart deepal-obd &&
-                echo "อัปเดตเสร็จแล้ว" ;;
+            bash "$APP/pi/update.sh" ;;
         off|shutdown)
             echo "กำลังปิดเครื่อง รอไฟเขียวบน Pi ดับ (ประมาณ 20 วินาที) แล้วค่อยถอดสายไฟ"
             as_root /sbin/shutdown -h now ;;

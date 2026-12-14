@@ -1,0 +1,11 @@
+#!/bin/bash
+# Installed by the administrator. Never run the user's releases as root.
+set -eu
+if [ "$EUID" = 0 ] || [ "$EUID" != "@UID@" ]; then
+    echo "กรุณาเปิด obd ด้วยบัญชีที่ติดตั้งโปรแกรมบน Pi โดยไม่ใช้ sudo" >&2
+    exit 1
+fi
+export OBD_ROOT=/opt/deepal-obd
+OBD_APP=$(readlink -e "$OBD_ROOT/releases/current")
+export OBD_APP
+exec /bin/bash "$OBD_APP/pi/obd" "$@"

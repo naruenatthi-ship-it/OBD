@@ -6,7 +6,7 @@ Wants=bluetooth.target
 [Service]
 User=@USER@
 EnvironmentFile=/etc/default/deepal-obd
-WorkingDirectory=/opt/deepal-obd
+WorkingDirectory=/opt/deepal-obd/releases/current
 ExecStart=/bin/sh -c 'exec /usr/bin/python3 -m deepal_s05 --port "$OBD_PORT" $OBD_OPTIONS autopilot --data-dir /var/lib/deepal-obd $AUTOPILOT_OPTIONS'
 Restart=always
 RestartSec=20

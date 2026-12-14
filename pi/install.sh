@@ -7,7 +7,11 @@ SRC="$(cd "$(dirname "$0")/.." && pwd)"
 APP=/opt/deepal-obd
 DATA=/var/lib/deepal-obd
 CONF=/etc/default/deepal-obd
-USER_NAME="${SUDO_USER:-$USER}"
+if [ "$EUID" = 0 ]; then
+    echo "กรุณาติดตั้งด้วยบัญชีผู้ใช้ปกติ โดยไม่ใส่ sudo หน้าคำสั่งติดตั้ง" >&2
+    exit 1
+fi
+USER_NAME=$(id -un)
 
 echo "==> ติดตั้งแพ็กเกจที่ต้องใช้"
 sudo apt-get update
@@ -24,7 +28,16 @@ sudo mkdir -p "$APP"
 sudo cp -r "$SRC/deepal_s05" "$SRC/pi" "$SRC/examples" "$SRC/README.md" "$APP/"
 
 echo "==> ติดตั้งคำสั่งลัด obd"
-sudo install -m 755 "$SRC/pi/obd" /usr/local/bin/obd
+# The clock and hotspot services still run the root-owned files above.
+# Only the unprivileged service and CLI use the switchable application.
+sudo install -d -m 700 -o "$USER_NAME" -g "$(id -gn)" "$APP/releases"
+mkdir "$APP/releases/initial"
+cp -r "$SRC/deepal_s05" "$SRC/pi" "$SRC/examples" "$SRC/README.md" "$APP/releases/initial/"
+ln -s initial "$APP/releases/current"
+if git -C "$SRC" diff --quiet HEAD -- deepal_s05 pi examples README.md 2>/dev/null; then
+    git -C "$SRC" rev-parse HEAD > "$APP/releases/initial/.revision"
+fi
+sed "s/@UID@/$(id -u)/" "$SRC/pi/obd-launch" | sudo install -m 755 /dev/stdin /usr/local/bin/obd
 echo "$SRC" | sudo tee "$APP/.source" >/dev/null
 
 echo "==> สร้างโฟลเดอร์เก็บข้อมูล $DATA"
