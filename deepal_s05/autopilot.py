@@ -479,6 +479,16 @@ class Autopilot:
                     self.watch.lengths, excluded, focus=False)
             if custom:
                 return []
+            # Share the second slot with thermal and capacity leads. Never
+            # expand the local survey or displace the full rotation.
+            if self.watch.rounds % 6 == 1:
+                from .signal_hunt import FOCUS
+                focus = [k for k in FOCUS if k not in excluded and
+                         self.discovery.eligible(k) and 0 < self.watch.lengths.get(k, 0) <= 32]
+                if focus:
+                    chosen = focus[(self.watch.rounds // 6) % len(focus)]
+                    return [chosen] + self.discovery.select(
+                        self.watch.lengths, excluded | {chosen}, focus=False)
             return self.discovery.select(self.watch.lengths, excluded)
         except Exception:
             self.discovery_error()
@@ -577,6 +587,12 @@ class Autopilot:
                                            self.slow.last is None),
                         "probe_id_1": "", "probe_raw_1": "",
                         "probe_id_2": "", "probe_raw_2": ""}
+            # Retain only these battery measurements already returned in
+            # the snapshot for offline comparison with published formulas.
+            from .formula_research import REFERENCE
+            for did, field in REFERENCE.items():
+                raw = snap.raw.get(field)
+                evidence["ref_" + did] = raw.hex() if raw and len(raw) <= 2 else ""
         if self.watch is not None:
             extra = {}
             lap = self.watch.lap_s

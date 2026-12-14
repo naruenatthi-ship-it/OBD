@@ -4,7 +4,7 @@ from html import escape
 import json
 from pathlib import Path
 
-from . import road_events, roadlab, ui
+from . import insights_page, road_events, roadlab, ui
 
 TITLE = "วิเคราะห์อัตโนมัติ"
 CSS = """
@@ -132,7 +132,7 @@ def render(report):
         "<p>เก็บได้ %d ช่วง ช่วงละอย่างน้อย 0.5 kWh"
         " รอข้อมูลแยกชุดสร้างสูตรและทดสอบอย่างน้อยชุดละ 3 ช่วง</p>" %
         report["windows"])
-    sections = [
+    sections = insights_page.sections(report) + [
         ("เทียบกับรถคันนี้", "<p class='muted'>เทียบช่วงล่าสุดกับการใช้งานที่"
          "อุณหภูมิ ระดับแบต ระยะเวลา และความเร็วเฉลี่ยใกล้กัน</p>" +
          baseline(report["baseline"])),
@@ -142,10 +142,10 @@ def render(report):
         ("ค้นหารูปแบบลมยาง", pressure),
         ("ทดสอบความหมายของ 7A1 F264", "<p class='muted'>เทียบกับพลังงานจากแรงดัน"
          "และกระแสที่วัดได้จริง</p>" + tests)]
-    body = header + "</section>" + "".join(
-        '<section class="card lab-section"><h2>%s</h2>%s</section>' % pair
-        for pair in sections)
-    return ui.shell(TITLE, body, sub="Deepal S05", css=CSS)
+    body = header + insights_page.shortcuts(report) + "</section>" + "".join(
+        '<section id="lab-%d" class="card lab-section"><h2>%s</h2>%s</section>' % (i, *pair)
+        for i, pair in enumerate(sections))
+    return ui.shell(TITLE, body, sub="Deepal S05", css=CSS + insights_page.CSS)
 
 
 def page(folder):

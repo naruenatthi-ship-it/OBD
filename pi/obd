@@ -214,7 +214,7 @@ vps_sync() {
         vps_ssh "sh $VPS_DIR/app/pi/vps-serve.sh ${VPS_WEB_PORT:-8080}"; then
         # Return data, never code or a credential. The Pi sends any alerts.
         if [[ "$OBD_OPTIONS" != *crv-hybrid* ]] &&
-            ! vps_ssh "cd $VPS_DIR && PYTHONPATH=app python3 -m deepal_s05.roadlab build data" |
+            ! vps_ssh "cd $VPS_DIR && PYTHONPATH=app OBD_RESEARCH=1 python3 -m deepal_s05.roadlab build data" |
                 PYTHONPATH="$APP" python3 -m deepal_s05.roadlab receive "$DATA"; then
             echo "ส่งข้อมูลแล้ว แต่ยังไม่ได้รายงานใหม่ จะลองรอบหน้า" >&2
             vps_state partial

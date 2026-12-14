@@ -32,7 +32,7 @@ def nominal_ah(capacity_kwh, cells=120):
     return capacity_kwh * 1000 / (cells * NOMINAL_CELL_V)
 
 
-def measure(rows, discharge=False):
+def measure(rows, discharge=False, *, partial=False):
     """One charge (rows with _t, soc, pack_current, pack_voltage, possibly
     from several recordings with gaps) -> dict, or None when it cannot be
     measured. With discharge=True the rows are drives instead: the charge
@@ -86,7 +86,10 @@ def measure(rows, discharge=False):
                 kwh += current * (v0 + v1) / 2 * dt / 3.6e6
         gain += -sign * (st[-1][1] - st[0][1])
     soc0, soc1 = pts[0][1], pts[-1][1]
-    if gain < (MIN_DROP if discharge else MIN_GAIN) or ah <= 0:
+    # The VPS can accumulate trimmed intervals across daily cache files.
+    # Partial totals must never be reported as individual SOH readings.
+    minimum = 1 if partial else (MIN_DROP if discharge else MIN_GAIN)
+    if gain < minimum or ah <= 0:
         return None
     peak = max(sign * i for _, _, i, _ in pts)
     kind = "ขับ" if discharge else ("DC" if peak > 40 else "AC")
