@@ -113,7 +113,7 @@ def charge_events(sessions):
             gap = (rows[0]["_t"] - cur[-1]["_t"]).total_seconds()
             before = predict.num(cur[-1].get("soc"))
             after = predict.num(rows[0].get("soc"))
-            if gap <= MAX_JOIN_S and before is not None and \
+            if 0 <= gap <= MAX_JOIN_S and before is not None and \
                     after is not None and after >= before - 1:
                 cur.extend(rows)
                 continue
@@ -136,7 +136,7 @@ def drive_events(sessions):
             gap = (rows[0]["_t"] - cur[-1]["_t"]).total_seconds()
             before = predict.num(cur[-1].get("soc"))
             after = predict.num(rows[0].get("soc"))
-            if gap <= MAX_DRIVE_JOIN_S and before is not None and \
+            if 0 <= gap <= MAX_DRIVE_JOIN_S and before is not None and \
                     after is not None and after <= before + 1:
                 cur.extend(rows)
                 continue
@@ -161,8 +161,7 @@ def split_charges(sessions):
     MIN_CHARGE_ROWS rows taking charge with the motor still is a charge."""
     def charging(r):
         i = predict.num(r.get("pack_current"))
-        rpm = abs(predict.num(r.get("motor_rpm")) or 0)
-        return i is not None and i < -2 and rpm < 50
+        return i is not None and i < -2 and predict.motion_rpm(r) < 50
     out = []
     for kind, rows in sessions:
         if kind == "charge":
@@ -190,7 +189,7 @@ def split_charges(sessions):
 
 def measurements(folder):
     """Charges and drives that could be measured, oldest first."""
-    sessions = split_charges(predict.sessions(charge_rows(folder)))
+    sessions = predict.sessions(charge_rows(folder))
     out = [m for m in (measure(s) for s in charge_events(sessions)) if m]
     out += [m for m in (measure(s, discharge=True)
                         for s in drive_events(sessions)) if m]

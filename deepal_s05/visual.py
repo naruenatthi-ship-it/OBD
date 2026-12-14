@@ -16,7 +16,7 @@ import json
 import math
 import os
 
-from . import dtc, pids, ui
+from . import analysis, dtc, pids, ui
 from .report import nice_ticks, tick_label
 from . import snapshot
 
@@ -77,7 +77,7 @@ def latest(folder, pattern):
 
 def read_csv(path):
     with open(path, newline="", encoding="utf-8", errors="replace") as f:
-        return list(csv.DictReader(snapshot.no_nul(f)))
+        return list(snapshot.recorded_rows(f))
 
 
 # ---------------------------------------------------------------- charts
@@ -342,15 +342,11 @@ def drive_samples(rows):
     pids.MOTOR_SIGNALS."""
     out = []
     for r in rows:
-        rpm = num(r.get("motor_rpm"))
-        if rpm is None and r.get("did_7A7_FD07"):
-            rpm = int(r["did_7A7_FD07"][:4], 16) - 20000
-        tq = num(r.get("motor_torque"))
-        if tq is None and r.get("did_7A7_FD08"):
-            tq = (int(r["did_7A7_FD08"][:4], 16) - 4000) / 10
+        rpm = analysis.motor_reading(r, "motor_rpm")
+        tq = analysis.motor_reading(r, "motor_torque")
         v = num(r.get("pack_voltage"))
-        if v is None and r.get("did_7A7_FD1A"):
-            v = float(int(r["did_7A7_FD1A"][:4], 16))
+        if v is None:
+            v = analysis.motor_reading(r, "motor_dc_v")
         i = num(r.get("pack_current"))
         if None in (rpm, tq, v, i):
             continue

@@ -129,7 +129,7 @@ textarea { width:100%; max-height:62vh; padding:12px; border-radius:14px;
 
 TOOLS = (
     ("รายงาน", (
-        ("/digest", "list", "สรุปผลสำรวจ", "ข้อความสั้น คัดลอกส่งให้ Claude",
+        ("/digest", "list", "สรุปผลสำรวจ", "รหัสที่พบจากกล่องควบคุมรถ",
          "#0a9488"),
         ("/health", "pulse", "เตือนล่วงหน้า", "สุขภาพรถจากแนวโน้ม", "#d92d20"),
         ("/cost", "coin", "ค่าไฟชาร์จ", "สรุปรายเดือน บ้าน AC / ตู้ DC",
@@ -297,8 +297,14 @@ WIFI_TOOL = ("ตั้งค่า", (
      "#2f6fdb"),))
 
 
-def tools_page(local=False):
-    parts = []
+LAB_LINK = ('<a class="item lab-link" href="/lab"><span class="badge k-csv">'
+            + ui.icon("pulse") + '</span><span class="tx">'
+            '<b>วิเคราะห์อัตโนมัติ</b><small>พฤติกรรมรถและสุขภาพรายเซลล์</small>'
+            '</span><span class="go">' + ui.icon("next") + '</span></a>')
+
+
+def tools_page(local=False, lab=False):
+    parts = ['<div class="list">' + LAB_LINK + '</div>'] if lab else []
     for section, tiles in TOOLS + ((MARK_TOOL, WIFI_TOOL) if local else ()):
         parts.append('<div class="label">%s</div><div class="tiles">' % section)
         for href, ic, title, sub, color in tiles:
@@ -446,7 +452,7 @@ def view_page(data_dir, entry):
 
 def vps_state(data_dir):
     """The Pi's last attempt to copy its data to the VPS, shown in the
-    status line: {"state": "ok"|"fail"|"syncing"|"skip", "time": "date
+    status line: {"state": "ok"|"fail"|"syncing"|"skip"|"partial", "time": "date
     time"}, or None when no VPS is set up (or on the VPS itself, which
     never receives this file)."""
     try:
@@ -455,7 +461,7 @@ def vps_state(data_dir):
             parts = f.read().split(None, 1)
     except OSError:
         return None
-    if len(parts) != 2 or parts[0] not in ("ok", "fail", "syncing", "skip"):
+    if len(parts) != 2 or parts[0] not in ("ok", "fail", "syncing", "skip", "partial"):
         return None
     return {"state": parts[0], "time": parts[1].strip()}
 
@@ -517,10 +523,10 @@ WIFI_BODY = r"""
 ควรให้ Hotspot มือถืออยู่อันดับ 1 ไว้ เป็นทางกู้เวลาหา Pi ไม่เจอ</p>
 <div class="label">เพิ่ม WiFi</div>
 <form class="card wform" id="add" autocomplete="off">
-<input id="ssid" list="nearby" placeholder="ชื่อ WiFi" autocapitalize="off" required>
+<input id="ssid" aria-label="ชื่อ WiFi" list="nearby" placeholder="ชื่อ WiFi" autocapitalize="off" required>
 <datalist id="nearby"></datalist>
-<input id="pw" type="password" placeholder="รหัส WiFi (8 ตัวขึ้นไป)" required>
-<select id="pos"></select>
+<input id="pw" aria-label="รหัส WiFi" type="password" minlength="8" placeholder="รหัส WiFi (8 ตัวขึ้นไป)" required>
+<select id="pos" aria-label="ลำดับ WiFi"></select>
 <button class="btn" type="submit">เพิ่ม WiFi</button>
 <small class="muted">WiFi ที่ทำงาน/ร้านค้ามักกันไม่ให้มือถือมองเห็น Pi ถ้าหา Pi ไม่เจอ
 ให้เปิด Hotspot มือถือ Pi จะย้ายกลับมาเอง</small>
@@ -748,7 +754,11 @@ def make_server(poller, host="127.0.0.1", port=8000, data_dir=None,
     (the Pi's own dashboard) adds the WiFi it is on to /data."""
     import base64
     import hmac
+    lab = bool(data_dir) and car_key == "deepal-s05"
     page = PAGE.replace("Deepal S05", html.escape(car_name))
+    page = page.replace("<!--lab-->", LAB_LINK if lab else "")
+    if data_dir:
+        page = page.replace('id="tabbar" hidden', 'id="tabbar"')
     icon = []  # drawn on the first request, then kept
     wifi_info = WifiInfo() if local else None
     if ir_path is None and data_dir:
@@ -893,7 +903,10 @@ def make_server(poller, host="127.0.0.1", port=8000, data_dir=None,
                     icon.append(ui.icon_png())
                 self.send_body(icon[0], "image/png")
             elif data_dir and path == "/tools":
-                self.html(tools_page(local))
+                self.html(tools_page(local, lab))
+            elif lab and path == "/lab":
+                from . import roadlab_page
+                self.html(roadlab_page.page(data_dir))
             elif local and path == "/wifi":
                 self.html(ui.shell("WiFi ของ Pi", WIFI_BODY, back="/tools",
                                    active="tools", css=WIFI_CSS,
@@ -1056,51 +1069,77 @@ HOME_CSS = """
   color:#fff; font-weight:800; font-size:.8rem; }
 .alert.crit { background:var(--badbg); font-weight:600; }
 .alert.crit::before { background:var(--bad); }
-.hero { display:grid; grid-template-columns:auto 1fr; gap:20px;
-  align-items:center; padding:18px; }
-.ring { position:relative; width:138px; height:138px; }
-.ring svg { width:100%; height:100%; transform:rotate(-90deg); display:block; }
-.ring circle { fill:none; stroke-width:11; }
-.ring .trk { stroke:var(--surface2); }
-.ring .arc { stroke:var(--accent); stroke-linecap:round;
-  transition:stroke-dasharray .6s ease, stroke .3s; }
+.hero { --energy:#6bf1cc; --sub:#b9d9da; color:#fff; border:0;
+  background:radial-gradient(ellipse at 0% 0%,#155958 0,transparent 70%),
+    linear-gradient(110deg,#0a373c,#102536);
+  padding:18px; border-radius:22px; display:grid;
+  grid-template-columns:minmax(100px, .85fr) minmax(0, 1fr);
+  align-items:center; gap:16px; }
+.ring { position:relative; width:100%; max-width:150px; justify-self:center; }
+.ring svg { width:100%; transform:rotate(-90deg); display:block; }
+.ring circle { fill:none; stroke-width:8; }
+.ring .ticks { stroke:var(--sub); opacity:.55; stroke-width:3; }
+.ring .trk { stroke:rgba(255,255,255,.14); }
+.ring .arc { stroke:var(--energy); stroke-linecap:round; }
 .ring .rv { position:absolute; inset:0; display:grid; place-content:center;
-  text-align:center; line-height:1.1; }
-.ring .rv b { font-size:2.15rem; font-weight:800; letter-spacing:-.02em;
+  text-align:center; line-height:1.2; }
+.ring .rv b { font-size:clamp(1.45rem,7vw,2rem); letter-spacing:-.03em;
   font-variant-numeric:tabular-nums; }
-.ring .rv small { color:var(--muted); font-size:.74rem; font-weight:700; }
-.hm { display:grid; grid-template-columns:1fr 1fr; gap:14px 16px; min-width:0; }
-.hm div { min-width:0; }
-.hm span { display:block; color:var(--muted); font-size:.76rem; }
-.hm b { font-size:1.3rem; font-weight:700; font-variant-numeric:tabular-nums;
-  white-space:nowrap; }
-.hm b small { font-size:.74rem; font-weight:500; color:var(--muted);
-  margin-left:3px; }
-@media (min-width:760px) { .hm { grid-template-columns:repeat(4,1fr); } }
-@media (max-width:370px) { .hero { grid-template-columns:1fr;
-  justify-items:center; } .hm { width:100%; } }
-.summary { display:grid; gap:10px;
-  grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr)); }
+.ring .rv small { color:var(--sub); font-size:.78rem; font-weight:600; }
+.flow { display:grid; gap:2px; min-width:0; }
+.flow .power { font-size:clamp(1.6rem,7vw,2.3rem); letter-spacing:-.03em;
+  line-height:1.3; font-weight:700; }
+.flow small, .hm span, .hm small { color:var(--sub); }
+.flow .power small { font-size:.88rem; font-weight:500; letter-spacing:0; }
+#direction { color:var(--energy); font-size:.92rem; font-weight:600; }
+#current { font-size:.87rem; }
+.hm { display:grid; grid-column:1/-1; grid-template-columns:1fr 1.25fr 1fr;
+  border-top:1px solid #ffffff30; padding-top:14px; text-align:center; }
+.hm div + div { border-left:1px solid #ffffff30; }
+.hm span { display:block; font-size:.8rem; }
+.hm b { font-size:1.08rem; font-weight:600; white-space:nowrap; }
+.hm b small { font-size:.77rem; font-weight:500; margin-left:3px; }
+@media (min-width:780px) {
+  .hero { grid-template-columns:160px minmax(160px,1fr) 2.5fr; padding:20px 24px; }
+  .hm { grid-column:auto; padding-top:0; border-top:none; border-left:1px solid #ffffff30; }
+  .hm b { font-size:1.4rem; }
+}
+@media (max-width:359px) {
+  .hero { padding:14px 10px; gap:12px; }
+  .hm b { font-size:.95rem; }
+}
+#sync { font-size:.8rem; color:var(--muted); overflow-wrap:anywhere; }
+#sync:empty, .summary:empty, .s:empty { display:none; }
+.summary { display:grid; gap:10px; grid-template-columns:repeat(2,minmax(0,1fr)); }
 .stat { background:var(--surface); border:1px solid var(--line);
   border-radius:16px; padding:12px 14px; min-width:0; box-shadow:var(--shadow); }
-.k { font-size:.78rem; color:var(--muted); }
-.v { font-size:1.3rem; font-weight:700; font-variant-numeric:tabular-nums;
-  line-height:1.3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.v small { font-size:.76rem; font-weight:500; color:var(--muted); }
-.s { font-size:.75rem; color:var(--muted); white-space:nowrap; overflow:hidden;
-  text-overflow:ellipsis; }
+.k { font-size:.82rem; color:var(--muted); }
+.v { font-size:1.36rem; font-weight:700; font-variant-numeric:tabular-nums;
+  line-height:1.4; letter-spacing:-.02em; }
+.v small { font-size:.8rem; font-weight:500; color:var(--muted); }
+.s { font-size:.79rem; color:var(--muted); overflow-wrap:anywhere; }
+@media (min-width:780px) {
+  .summary { grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); }
+}
+.lab-section { display:grid; overflow:hidden; border-radius:var(--radius);
+  background:var(--surface); box-shadow:var(--shadow); }
+.lab-section:empty, .lab-section:has(> [hidden]:only-child) { display:none; }
+.lab-section .lab-link { background:var(--accent-soft); color:var(--accent); }
+.lab-section .badge { background:var(--surface); color:var(--accent); }
+#discovery { font-size:.86rem; padding:12px 16px; }
+#discoveryMatches p { margin:8px 0; line-height:1.55; overflow-wrap:anywhere; }
+#discovery summary { font-weight:600; color:var(--accent); padding:6px 0; }
 .stat.bad { background:var(--badbg); border-color:transparent; }
 .stat.bad .v { color:var(--bad); }
-.tabs { display:flex; gap:4px; padding:4px; background:var(--seg);
-  border-radius:14px; overflow-x:auto; scrollbar-width:none; }
-.tabs::-webkit-scrollbar { display:none; }
-.tabs button { flex:1 0 auto; font:inherit; font-size:.88rem; font-weight:600;
-  padding:9px 12px; border:0; border-radius:11px; background:none;
+.tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:3px; padding:4px; background:var(--seg); border-radius:14px; }
+.tabs button { min-height:44px; font:inherit; font-size:.86rem; font-weight:600;
+  padding:8px 0; border:0; border-radius:11px; background:none;
   color:var(--muted); cursor:pointer; white-space:nowrap; }
 .tabs button.on { background:var(--surface); color:var(--ink);
   box-shadow:0 1px 3px rgba(16,24,40,.14); }
 .tabs button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.panel { display:grid; gap:12px; }
+.panel { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
 .panel h2 { margin:0; }
 #cellsBody, #irBody { display:grid; gap:12px; min-width:0; }
 .meta { font-size:.86rem; color:var(--muted); }
@@ -1144,7 +1183,8 @@ HOME_CSS = """
 .dc .big small { display:block; font-size:.78rem; font-weight:500;
   color:var(--muted); }
 .dc p { margin:8px 0 0; }
-@media (max-width:620px) { .cells { grid-template-columns:repeat(6,minmax(0,1fr)); } }
+@media (max-width:660px) { .cells { grid-template-columns:repeat(6,minmax(0,1fr)); } }
+@media (max-width:359px) { .cells { grid-template-columns:repeat(5,minmax(0,1fr)); } }
 """
 
 HOME_BODY = """<main class="page">
@@ -1152,22 +1192,31 @@ HOME_BODY = """<main class="page">
 <section id="dcCard" class="dc" hidden></section>
 <section id="tyreCard" class="dc" hidden></section>
 <section class="card hero">
-<div class="ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="trk" cx="60" cy="60" r="52"/><circle class="arc" id="socArc" cx="60" cy="60" r="52" stroke-dasharray="0 400"/></svg><div class="rv"><b id="socVal">-</b><small>SOC %</small></div></div>
+<div class="ring">
+<svg viewBox="0 0 120 120" aria-hidden="true">
+<circle class="trk" cx="60" cy="60" r="52"/>
+<circle class="arc" id="socArc" cx="60" cy="60" r="52" stroke-dasharray="0 400"/>
+<circle class="ticks" cx="60" cy="60" r="43" stroke-dasharray="0.85 5.905"/>
+</svg>
+<div class="rv"><b><span id="socVal">–</span>%</b><small>SOC</small></div>
+</div>
+<div class="flow"><span id="direction">กำลังไฟแบตเตอรี่</span>
+<div class="power"><span id="power">–</span> <small>kW</small></div>
+<small id="current"></small></div>
 <div class="hm" id="hero"></div>
 </section>
+<div id="sync"></div>
+<div class="lab-section"><!--lab--><section id="discovery" hidden>
+<div id="discoveryStatus"></div>
+<details id="discoveryMore" hidden><summary id="matchCount"></summary>
+<div id="discoveryMatches"></div></details>
+</section></div>
 <div class="summary" id="summary"></div>
-<section class="card panel" id="discovery" hidden>
-<h2>ค้นหาค่ารถอัตโนมัติ</h2>
-<div class="meta" id="discoveryStatus"></div>
-<div id="discoveryMatches"></div>
-<details id="discoveryMore" hidden><summary>ดูผลที่เหลือ</summary>
-<div id="discoveryRest"></div></details>
-</section>
 <nav class="tabs" role="tablist" aria-label="รายละเอียด">
-<button role="tab" data-tab="cells" class="on">แรงดันเซลล์</button>
+<button role="tab" data-tab="cells" class="on">เซลล์</button>
 <button role="tab" data-tab="temps">อุณหภูมิ</button>
 <button role="tab" data-tab="ir">IR เซลล์</button>
-<button role="tab" data-tab="pack">ข้อมูลแพ็ก</button>
+<button role="tab" data-tab="pack">แพ็ก</button>
 </nav>
 <section class="card panel" role="tabpanel" id="tab-cells">
 <h2>แรงดันรายเซลล์</h2>
@@ -1177,19 +1226,18 @@ HOME_BODY = """<main class="page">
 <div class="legend" id="cellsLegend"></div>
 <div class="chart"><svg id="bars" viewBox="0 0 1100 170" role="img" aria-label="ส่วนต่างของแต่ละเซลล์จากค่าเฉลี่ย"></svg></div>
 </div>
-<p class="note" id="cellsNote">ยังอ่านแรงดันรายเซลล์ไม่ได้ ตอนนี้แสดงได้แค่เซลล์สูงสุด/ต่ำสุดด้านบน แผนผังจะขึ้นเมื่อเพิ่ม array ชื่อ "cells" ในไฟล์ --signals</p>
+<p class="note" id="cellsNote">รอข้อมูลแรงดันรายเซลล์</p>
 </section>
 <section class="card panel" role="tabpanel" id="tab-temps" hidden>
 <h2>อุณหภูมิแบต</h2>
 <div class="meta" id="tempsMeta"></div>
 <div class="temps" id="temps"></div>
-<p class="note" id="tempsNote">ยังอ่านอุณหภูมิรายจุดไม่ได้ แผนผังจะขึ้นเมื่อเพิ่ม array ชื่อ "temps" ในไฟล์ --signals</p>
+<p class="note" id="tempsNote">รอข้อมูลอุณหภูมิรายจุด</p>
 </section>
 <section class="card panel" role="tabpanel" id="tab-ir" hidden>
 <h2>ความต้านทานภายใน (IR) รายเซลล์</h2>
 <div id="irBody"></div>
-<p class="note">วัดด้วย <code>python -m deepal_s05 health --ir 60 --cell-ir</code> ระหว่างที่กระแสเปลี่ยนมากๆ เช่น ให้คนอื่นขับแล้วเร่งสลับกับปล่อยคันเร่ง
-ค่าที่สูงกว่าเซลล์อื่นชัดเจนคือเซลล์ที่เริ่มเสื่อม ค่าเดี่ยวๆ ไม่แม่นนัก ให้ดูเทียบหลายครั้ง</p>
+<p class="note">เปรียบเทียบความต้านทานกับเซลล์อื่นที่ระดับแบตและอุณหภูมิใกล้กัน ควรดูแนวโน้มจากการวัดหลายครั้ง</p>
 </section>
 <section class="card panel" role="tabpanel" id="tab-pack" hidden>
 <h2>ข้อมูลแพ็กและ BMS</h2>
@@ -1200,16 +1248,17 @@ HOME_BODY = """<main class="page">
 """
 
 PAGE = ui.document("Deepal S05 · แบตเตอรี่", ui.appbar(
-    "Deepal S05 · แบตเตอรี่", '<span id="status">กำลังเชื่อมต่อ...</span><span id="sync"></span>',
-    right='<span class="chip" id="live">รอข้อมูล</span>') + HOME_BODY +
+    "Deepal S05", '<span id="status">กำลังเชื่อมต่อ...</span>',
+    right='<span class="chip" id="live" role="status">รอข้อมูล</span>') + HOME_BODY +
     ui.tabbar("home", hidden=True, ident="tabbar") + r"""<script>
 var css = getComputedStyle(document.documentElement);
 function tok(n) { return css.getPropertyValue(n).trim(); }
 function rgb(h) { h = h.replace('#',''); return [0,2,4].map(function(p){ return parseInt(h.substr(p,2),16); }); }
 function mix(a,b,t) { var A=rgb(a),B=rgb(b); return 'rgb('+A.map(function(v,i){ return Math.round(v+(B[i]-v)*t); }).join(',')+')'; }
-function f(v,d) { return v===undefined||v===null ? '-' : (typeof v==='number' ? v.toFixed(d) : v); }
+function f(v,d) { return Number.isFinite(v) ? v.toFixed(d) : '–'; }
+function readings(a) { return Array.isArray(a) && a.length && a.every(Number.isFinite) ? a : null; }
 function esc(t) { var e = document.createElement('div'); e.textContent = t; return e.innerHTML; }
-function stat(k,v,u,s,bad) { return '<div class="stat'+(bad?' bad':'')+'"><div class="k">'+k+'</div><div class="v">'+v+' <small>'+u+'</small></div><div class="s">'+(s||'&nbsp;')+'</div></div>'; }
+function stat(k,v,u,s,bad) { return '<div class="stat'+(bad?' bad':'')+'"><div class="k">'+k+'</div><div class="v">'+v+' <small>'+u+'</small></div><div class="s">'+(s||'')+'</div></div>'; }
 function hm(k,v,u) { return '<div><span>'+k+'</span><b>'+v+'<small>'+u+'</small></b></div>'; }
 function chip(cls, text) { var c = document.getElementById('live'); c.className = 'chip' + (cls ? ' ' + cls : ''); c.textContent = text; }
 var RING = 2 * Math.PI * 52;
@@ -1223,7 +1272,6 @@ function show(name) {
   ['cells','temps','ir','pack'].forEach(function(t){ document.getElementById('tab-'+t).hidden = t!==name; });
   try { localStorage.setItem('tab', name); } catch (e) {}
   if (name==='ir') loadIr();
-  if (name==='cells' && last.arrays) render(last);
 }
 document.querySelectorAll('.tabs button').forEach(function(b){ b.addEventListener('click', function(){ show(b.dataset.tab); }); });
 
@@ -1234,20 +1282,25 @@ function render(d) {
   if (d.error) { st.textContent = d.error; st.className = 'err'; chip('err', 'ผิดพลาด'); }
   else if (!d.time) { st.textContent = d.status || 'รอข้อมูล...'; st.className = ''; chip('', 'รอข้อมูล'); }
   else {
-    var stale = age > 15;
-    st.textContent = (d.status ? d.status + ' · ' : '') + 'อัปเดต ' + new Date(d.time*1000).toLocaleTimeString('th-TH');
-    st.className = stale && !d.status ? 'err' : '';
-    if (!stale) chip('live', 'สด'); else if (d.status) chip('', 'ล่าสุด'); else chip('err', 'ข้อมูลเก่า');
+    var stale = age > 15 || age < -15;
+    var stamp = new Date(d.time*1000);
+    var shown = (stale ? stamp.toLocaleDateString('th-TH') + ' ' : '') + stamp.toLocaleTimeString('th-TH');
+    st.textContent = (d.status ? d.status + ' · ' : 'อัปเดต ') + shown;
+    st.className = '';
+    if (age < -15) chip('err', 'ตรวจเวลา');
+    else if (stale) chip('', 'ข้อมูลเก่า');
+    else if (d.status && d.status.indexOf('รถหลับ') === 0) chip('', 'พัก');
+    else chip('live', 'สด');
   }
-  // own names: v and hm are taken further down (values, hero boxes)
-  var sync = d.vps, syncAt = sync ? sync.time.slice(11, 16) : '', net = d.wifi;
-  document.getElementById('sync').textContent = (net ? ' · WiFi ' + net.name +
-    (net.signal ? ' ' + net.signal + '%' : '') : '') + (!sync ? '' :
-    sync.state === 'ok' ? ' · ส่งขึ้นเซิร์ฟเวอร์ครบแล้ว ' + syncAt :
-    sync.state === 'syncing' ? ' · กำลังส่งข้อมูลขึ้นเซิร์ฟเวอร์...' :
-    sync.state === 'skip' ? ' · ไม่ส่งขึ้นเซิร์ฟเวอร์ตอนใช้ Hotspot' :
-    ' · ส่งขึ้นเซิร์ฟเวอร์ไม่สำเร็จ ' + syncAt + ' (จะลองใหม่เอง)');
-  document.getElementById('tabbar').hidden = !d.files;
+  st.title = st.textContent;
+  var sync = d.vps, net = d.wifi, links = [];
+  if (net) links.push('WiFi ' + net.name + (net.signal != null ? ' ' + net.signal + '%' : ''));
+  if (sync) {
+    var messages = {partial:'ส่งข้อมูลแล้ว รอรายงานรอบใหม่', ok:'ส่งเข้า VPS แล้ว', syncing:'กำลังส่งเข้า VPS', skip:'พักการส่งผ่าน Hotspot', fail:'ส่งเข้า VPS ไม่สำเร็จ จะลองใหม่'};
+    links.push((messages[sync.state] || sync.state) + ' ' + sync.time.slice(11, 16));
+  }
+  document.getElementById('sync').textContent = links.join(' · ');
+  if (d.files) document.getElementById('tabbar').hidden = false;
   var discovery = d.discovery;
   document.getElementById('discovery').hidden = !discovery;
   if (discovery) {
@@ -1258,40 +1311,53 @@ function render(d) {
     var results = matches.map(function(line){
       return '<p class="note">' + esc(line) + '</p>';
     });
-    document.getElementById('discoveryMatches').innerHTML = results.slice(0, 3).join('');
-    document.getElementById('discoveryMore').hidden = results.length <= 3;
-    document.getElementById('discoveryRest').innerHTML = results.slice(3).join('');
+    document.getElementById('discoveryMore').hidden = !results.length;
+    document.getElementById('matchCount').textContent = 'ดูความสัมพันธ์ที่พบ ' + results.length + ' รายการ';
+    document.getElementById('discoveryMatches').innerHTML = results.join('');
   }
   document.getElementById('alerts').innerHTML = (d.alerts||[]).map(function(a){
     return '<div class="alert'+(a.level>=3?' crit':'')+'">'+esc(a.text)+'</div>';
   }).join('');
-  var v = d.values || {}, info = d.info || {}, cells = (d.arrays||{}).cells, temps = (d.arrays||{}).temps;
+  var v = d.values || {}, info = d.info || {};
+  var cells = readings((d.arrays||{}).cells), temps = readings((d.arrays||{}).temps);
   var abnMv = info.abnormal_mv || 30;
-  var hi = cells ? v.cells_max : v.cell_v_max, lo = cells ? v.cells_min : v.cell_v_min;
-  var delta = v.cells_delta_mv !== undefined ? v.cells_delta_mv : v.cell_delta_mv;
+  var hi = cells ? Math.max.apply(null, cells) : v.cell_v_max;
+  var lo = cells ? Math.min.apply(null, cells) : v.cell_v_min;
+  var delta = cells ? (hi - lo) * 1000 : v.cell_delta_mv;
+  var highCell = cells ? cells.indexOf(hi) + 1 : null;
+  var lowCell = cells ? cells.indexOf(lo) + 1 : null;
   var mean = cells ? cells.reduce(function(a,b){return a+b;},0)/cells.length : null;
   var abn = cells ? cells.map(function(c,i){ return Math.abs(c-mean)*1000 > abnMv ? i : -1; }).filter(function(i){ return i>=0; }) : [];
-  var soc = typeof v.soc === 'number' ? v.soc : null, arc = document.getElementById('socArc');
-  document.getElementById('socVal').textContent = f(soc, 1);
-  arc.setAttribute('stroke-dasharray', (soc === null ? 0 : Math.max(0, Math.min(100, soc)) / 100 * RING).toFixed(1) + ' 400');
-  arc.style.opacity = soc === null ? 0 : 1;
-  arc.style.stroke = soc !== null && soc < 15 ? tok('--bad') : soc !== null && soc < 30 ? tok('--warn') : '';
-  document.getElementById('hero').innerHTML = hm('กำลัง', f(v.pack_power_kw,2), 'kW') + hm('กระแส', f(v.pack_current,1), 'A') +
-    hm('แรงดันแพ็ก', f(v.pack_voltage,1), 'V') + hm('อุณหภูมิแบต', f(v.batt_temp_min,0)+'–'+f(v.batt_temp_max,0), '°C');
-  var html = stat('เซลล์สูงสุด', f(hi,3), 'V', cells ? 'เซลล์ #'+v.cells_max_no : '') +
-    stat('เซลล์ต่ำสุด', f(lo,3), 'V', cells ? 'เซลล์ #'+v.cells_min_no : '') +
-    stat('ส่วนต่าง', f(delta,1), 'mV', abn.length ? 'ผิดปกติ '+abn.length+' เซลล์' : '', abn.length>0);
-  if ('soh' in v) html += stat('SOH', f(v.soh,1), '%');
-  html += stat('แบต 12V', f(v.aux_12v,2), 'V');
-  if (v.motor_temp !== undefined) html += stat('มอเตอร์', f(v.motor_temp,0), '°C', 'อินเวอร์เตอร์ '+f(v.inverter_temp,0)+' °C', v.motor_temp > 110 || v.inverter_temp > 85);
-  if (v.motor_rpm !== undefined) html += stat('ความเร็ว', f(v.speed_kmh,0), 'km/h', f(v.motor_rpm,0)+' rpm · '+f(v.motor_torque,0)+' Nm');
-  if (v.insulation_ohm_per_v !== undefined) html += stat('ฉนวน', f(v.insulation_ohm_per_v,0), 'Ω/V', f(v.insulation_kohm,0)+' kΩ', v.insulation_ohm_per_v < 500);
-  (d.custom||[]).forEach(function(k){ if (k==='insulation_kohm') return; var l = d.labels[k]||[k,'']; html += stat(esc(l[0]), f(v[k],1), esc(l[1]), d.errors[k] ? 'ไม่ตอบ' : ''); });
+  var soc = Number.isFinite(v.soc) && v.soc >= 0 && v.soc <= 100 ? v.soc : null, arc = document.getElementById('socArc');
+  document.getElementById('socVal').textContent = f(soc, Number.isInteger(soc) ? 0 : 1);
+  arc.setAttribute('stroke-dasharray', ((soc || 0) / 100 * RING).toFixed(1) + ' 400');
+  arc.style.opacity = soc ? 1 : 0;
+  arc.style.stroke = soc !== null && soc < 15 ? '#ff9388' : soc !== null && soc < 30 ? '#ffd070' : '';
+  var power = v.pack_power_kw;
+  document.getElementById('direction').textContent =
+    power < 0 ? 'กำลังรับเข้า' : power > 0 ? 'กำลังจ่ายออก' : 'กำลังไฟแบตเตอรี่';
+  document.getElementById('power').textContent = f(Number.isFinite(power) ? Math.abs(power) : null, 2);
+  document.getElementById('current').textContent = 'กระแส ' + f(v.pack_current, 1) + ' A';
+  var tempRange = [v.batt_temp_min, v.batt_temp_max].filter(Number.isFinite)
+    .map(function(t){ return f(t, 0); }).join('–') || '–';
+  document.getElementById('hero').innerHTML = hm('แรงดันแพ็ก', f(v.pack_voltage,1), 'V') +
+    hm('อุณหภูมิแบต', tempRange, '°C') + hm('แบต 12V', f(v.aux_12v,2), 'V');
+  var html = stat('เซลล์สูงสุด', f(hi,3), 'V', cells ? 'เซลล์ #'+highCell : '') +
+    stat('เซลล์ต่ำสุด', f(lo,3), 'V', cells ? 'เซลล์ #'+lowCell : '') +
+    stat('ส่วนต่าง', f(delta,1), 'mV', abn.length ? 'เกินเกณฑ์ '+abn.length+' เซลล์' : '', abn.length>0);
+  if (Number.isFinite(v.soh)) html += stat('สุขภาพแบต', f(v.soh,1), '%', 'SOH');
+  if (Number.isFinite(v.motor_rpm)) html += stat('ความเร็วโดยประมาณ', f(v.speed_kmh,0), 'กม./ชม.', f(v.motor_rpm,0)+' รอบ/นาที');
+  if (Number.isFinite(v.motor_temp)) html += stat('มอเตอร์', f(v.motor_temp,0), '°C', 'อินเวอร์เตอร์ '+f(v.inverter_temp,0)+' °C (ทดลอง)', v.motor_temp > 110 || v.inverter_temp > 85);
+  if (Number.isFinite(v.motor_torque)) html += stat('แรงบิดโดยประมาณ', f(v.motor_torque,0), 'Nm', 'ยังไม่ยืนยัน');
+  if (Number.isFinite(v.insulation_ohm_per_v)) html += stat('ฉนวน', f(v.insulation_ohm_per_v,0), 'Ω/V', f(v.insulation_kohm,0)+' kΩ', v.insulation_ohm_per_v < 500);
+  (d.custom||[]).forEach(function(k){ if (k==='insulation_kohm') return; var l = (d.labels||{})[k]||[k,'']; html += stat(esc(l[0]), f(v[k],1), esc(l[1]), (d.errors||{})[k] ? 'ไม่ตอบ' : ''); });
   document.getElementById('summary').innerHTML = html;
 
   document.getElementById('cellsBody').hidden = !cells;
   document.getElementById('cellsNote').hidden = !!cells;
-  if (cells && tab==='cells') {
+  document.getElementById('cellsNote').textContent = (d.errors||{}).cells
+    ? 'อ่านแรงดันเซลล์ไม่ครบ จะแสดงแผนผังเมื่อได้ข้อมูลครบชุด' : 'รอข้อมูลแรงดันรายเซลล์';
+  if (cells) {
     var box = document.getElementById('cells');
     if (box.children.length !== cells.length) {
       box.innerHTML = cells.map(function(_,i){ return '<div class="cell"><b>'+(i+1)+'</b><span></span></div>'; }).join('');
@@ -1301,9 +1367,9 @@ function render(d) {
       el.style.background = t<0 ? mix(tok('--mid'),tok('--low'),-t*.85) : mix(tok('--mid'),tok('--high'),t*.85);
       el.lastChild.textContent = c.toFixed(3);
       el.title = 'เซลล์ #'+(i+1)+' '+c.toFixed(3)+' V ('+(dv>=0?'+':'')+dv.toFixed(1)+' mV จากค่าเฉลี่ย)';
-      el.className = 'cell' + (i+1===v.cells_max_no || i+1===v.cells_min_no ? ' ext' : '') + (abn.indexOf(i)>=0 ? ' abn' : '');
+      el.className = 'cell' + (i+1===highCell || i+1===lowCell ? ' ext' : '') + (abn.indexOf(i)>=0 ? ' abn' : '');
     });
-    document.getElementById('cellsMeta').innerHTML = '<b>'+cells.length+'</b> เซลล์ · เฉลี่ย <b>'+mean.toFixed(3)+'</b> V · สูงสุด #'+v.cells_max_no+' <b>'+f(hi,3)+'</b> · ต่ำสุด #'+v.cells_min_no+' <b>'+f(lo,3)+'</b> · ส่วนต่าง <b>'+f(delta,1)+'</b> mV' +
+    document.getElementById('cellsMeta').innerHTML = '<b>'+cells.length+'</b> เซลล์ · เฉลี่ย <b>'+mean.toFixed(3)+'</b> V · สูงสุด #'+highCell+' <b>'+f(hi,3)+'</b> · ต่ำสุด #'+lowCell+' <b>'+f(lo,3)+'</b> · ส่วนต่าง <b>'+f(delta,1)+'</b> mV' +
       (abn.length ? ' · <span class="bad">ผิดปกติ '+abn.length+' เซลล์: '+abn.map(function(i){ return '#'+(i+1); }).join(', ')+'</span>' : '') +
       (v.soc >= 95 && info.cell_nominal_v && info.cell_nominal_v < 3.3 ? '<br>SOC ใกล้เต็ม: แบต LFP แรงดันชันมากช่วงนี้ เซลล์จะดูห่างกันกว่าปกติ (โดยเฉพาะตอนเพิ่งชาร์จ) ให้ดูเทียบหลังพักรถ และดูว่าเซลล์ชุดเดิมต่ำซ้ำทุกครั้งหรือไม่' : '');
     document.getElementById('cellsLegend').innerHTML =
@@ -1311,10 +1377,12 @@ function render(d) {
       '<span><i style="background:'+mix(tok('--mid'),tok('--high'),.85)+'"></i>สูงกว่าค่าเฉลี่ย</span>' +
       '<span><i style="box-shadow:inset 0 0 0 2px '+tok('--ink')+'"></i>สูงสุด/ต่ำสุด</span>' +
       '<span><i style="background:'+tok('--bad')+'"></i>ผิดปกติ (ห่างค่าเฉลี่ยเกิน '+abnMv+' mV)</span>';
-    bars(cells.map(function(c){ return (c-mean)*1000; }), v.cells_max_no-1, v.cells_min_no-1, abn);
+    bars(cells.map(function(c){ return (c-mean)*1000; }), highCell-1, lowCell-1, abn);
   }
   document.getElementById('temps').hidden = !temps;
   document.getElementById('tempsNote').hidden = !!temps;
+  document.getElementById('tempsNote').textContent = (d.errors||{}).temps
+    ? 'อ่านอุณหภูมิไม่ครบ จะแสดงแผนผังเมื่อได้ข้อมูลครบชุด' : 'รอข้อมูลอุณหภูมิรายจุด';
   document.getElementById('tempsMeta').innerHTML = 'ต่ำสุด <b>'+f(v.batt_temp_min,1)+'</b> °C · สูงสุด <b>'+f(v.batt_temp_max,1)+'</b> °C · ต่างกัน <b>'+f(v.temp_delta_c,1)+'</b> °C';
   if (temps) {
     var tmin = Math.min.apply(null,temps), tmax = Math.max.apply(null,temps);
@@ -1324,8 +1392,8 @@ function render(d) {
     }).join('');
   }
   renderPack(v, info, cells);
-  renderDc(d.dc);
-  renderTyres(d.tyres);
+  renderDc(Number.isFinite(v.pack_current) ? d.dc : null);
+  renderTyres(Number.isFinite(v.motor_rpm) ? d.tyres : null);
 }
 
 function renderTyres(t) {
@@ -1353,15 +1421,15 @@ function renderPack(v, info, cells) {
   var b = info.bms || {}, rows = [['รถ', info.car], ['ความจุที่ตั้งไว้', f(info.capacity_kwh,2)+' kWh']];
   if (cells) {
     rows.push(['จำนวนเซลล์', cells.length]);
-    if (info.cell_nominal_v) {
+    if (info.cell_nominal_v && info.capacity_kwh) {
       var rv = cells.length*info.cell_nominal_v;
       rows.push(['แรงดันพิกัด (ประมาณ)', rv.toFixed(1)+' V ('+cells.length+' × '+info.cell_nominal_v+' V)']);
       rows.push(['ความจุพิกัด (ประมาณ)', (info.capacity_kwh*1000/rv).toFixed(1)+' Ah']);
     }
   }
   rows.push(['แรงดันแพ็กตอนนี้', f(v.pack_voltage,1)+' V']);
-  if ('soh' in v) rows.push(['SOH', f(v.soh,1)+' %']);
-  if (v.insulation_kohm !== undefined) rows.push(['ความต้านทานฉนวน', f(v.insulation_kohm,0)+' kΩ ('+f(v.insulation_ohm_per_v,0)+' Ω/V)']);
+  if (Number.isFinite(v.soh)) rows.push(['SOH', f(v.soh,1)+' %']);
+  if (Number.isFinite(v.insulation_kohm)) rows.push(['ความต้านทานฉนวน', f(v.insulation_kohm,0)+' kΩ ('+f(v.insulation_ohm_per_v,0)+' Ω/V)']);
   [['part_number','รหัสชิ้นส่วน BMS'],['supplier','ผู้ผลิต BMS'],['system_name','ชื่อระบบ'],['hw_number','เลขฮาร์ดแวร์'],['hw_version','เวอร์ชันฮาร์ดแวร์'],['sw_version','เวอร์ชันซอฟต์แวร์']].forEach(function(r){ if (b[r[0]]) rows.push([r[1], b[r[0]]]); });
   if (!b.part_number) rows.push(['รหัส BMS', 'ยังอ่านไม่ได้']);
   document.getElementById('facts').innerHTML = rows.map(function(r){ return '<div><dt>'+esc(r[0])+'</dt><dd>'+esc(String(r[1]===undefined?'-':r[1]))+'</dd></div>'; }).join('');
@@ -1372,7 +1440,7 @@ function loadIr() {
 }
 function renderIr() {
   var body = document.getElementById('irBody'), cells = (ir||{}).cells;
-  if (!cells || !cells.length) { body.innerHTML = '<p class="note">ยังไม่มีผลวัด IR รายเซลล์</p>'; return; }
+  if (!Array.isArray(cells) || !cells.length) { body.innerHTML = '<p class="note">ยังไม่มีผลวัด IR รายเซลล์</p>'; return; }
   var med = median(cells);
   var high = cells.map(function(c,i){ return typeof c==='number' && med && c > med*1.5 ? i : -1; }).filter(function(i){ return i>=0; });
   var html = '<div class="meta">วัดเมื่อ <b>'+esc(String(ir.time||'-').replace('T',' '))+'</b> · IR แพ็ก <b>'+f(ir.pack_mohm,0)+'</b> mΩ (R² '+f(ir.r2,2)+') · มัธยฐานรายเซลล์ <b>'+f(med,2)+'</b> mΩ' +
@@ -1402,10 +1470,31 @@ function bars(dev, max, min, abn) {
   document.getElementById('bars').innerHTML = out;
 }
 
+var polling = false, nextPoll;
 function poll() {
-  fetch('/data', {cache:'no-store'}).then(function(r){ return r.json(); }).then(render)
-    .catch(function(){ var st=document.getElementById('status'); st.textContent='ติดต่อโปรแกรมไม่ได้ (ปิดไปแล้ว?)'; st.className='err'; chip('err', 'ออฟไลน์'); });
+  if (polling || document.hidden) return;
+  clearTimeout(nextPoll);
+  polling = true;
+  var request = new AbortController();
+  var timeout = setTimeout(function(){ request.abort(); }, 10000);
+  fetch('/data', {cache:'no-store', signal:request.signal})
+    .then(function(r){ if (!r.ok) throw new Error(); return r.json(); })
+    .then(render)
+    .catch(function(){
+      var st = document.getElementById('status');
+      st.textContent = last.time ? 'ขาดการเชื่อมต่อ · แสดงค่าล่าสุดที่บันทึกไว้' : 'ติดต่อโปรแกรมไม่ได้ กำลังลองใหม่';
+      st.title = st.textContent;
+      st.className = 'err';
+      document.getElementById('sync').textContent = '';
+      chip('err', 'ออฟไลน์');
+    })
+    .finally(function(){
+      clearTimeout(timeout);
+      polling = false;
+      nextPoll = setTimeout(poll, 2000);
+    });
 }
+document.addEventListener('visibilitychange', poll);
 show(['cells','temps','ir','pack'].indexOf(tab)>=0 ? tab : 'cells');
-poll(); setInterval(poll, 2000);
+poll();
 </script>""", HOME_CSS)

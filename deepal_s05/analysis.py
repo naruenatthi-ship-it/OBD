@@ -1,7 +1,10 @@
 """Offline helpers: spot cell-voltage-like data and summarise sniffed
 diagnostic traffic (ISO-TP over 11-bit CAN)."""
 
+import math
 import re
+
+from . import pids
 
 # UDS request service ids and their names (requests 0x10-0x3E)
 SERVICE_NAMES = {
@@ -353,9 +356,10 @@ def drive_metrics(samples, rest_a=10.0, min_range_a=20.0):
 
 def _num(v):
     try:
-        return float(v)
+        value = float(v)
     except (TypeError, ValueError):
         return None
+    return value if math.isfinite(value) else None
 
 
 def compare_drivetests(cur, prev):
@@ -409,9 +413,20 @@ def compare_drivetests(cur, prev):
     return out
 
 
-def _num(text):
+_MOTOR_BY_KEY = {s.key: s for s in pids.MOTOR_SIGNALS}
+
+
+def motor_reading(row, key):
+    """Use the same decoder as the car for raw historical recordings."""
+    value = _num(row.get(key))
+    if value is not None:
+        return value
+    signal = _MOTOR_BY_KEY[key]
+    raw = row.get("did_%s_%04X" % (signal.header, signal.did))
+    if not raw:
+        return None
     try:
-        return float(text)
+        return signal.value(bytes.fromhex(raw))
     except (TypeError, ValueError):
         return None
 
@@ -428,15 +443,12 @@ def _drive_sample(row):
     import datetime
     try:
         t = datetime.datetime.fromisoformat(row["time"]).timestamp()
-    except (KeyError, ValueError):
+    except (KeyError, TypeError, ValueError, OSError, OverflowError):
         return None
     speed = _num(row.get("speed_kmh"))
-    rpm = _num(row.get("motor_rpm"))
-    if rpm is None and row.get("did_7A7_FD07"):  # raw, from record
-        rpm = int(row["did_7A7_FD07"], 16) - 20000
+    rpm = motor_reading(row, "motor_rpm")
     if speed is None and rpm is not None:
-        from .pids import RPM_PER_KMH
-        speed = abs(rpm) / RPM_PER_KMH
+        speed = abs(rpm) / pids.RPM_PER_KMH
     power = _num(row.get("pack_power_kw"))
     if power is None and _num(row.get("pack_current")) is not None \
             and _num(row.get("pack_voltage")) is not None:
@@ -462,7 +474,7 @@ def trip_summaries(rows, gap_s=300, max_step_s=30, min_km=0.3):
         if sample is None:
             continue
         t, speed, power = sample["t"], sample["speed"], sample["power"]
-        if cur is None or t - prev["t"] > gap_s:
+        if cur is None or t < prev["t"] or t - prev["t"] > gap_s:
             cur = {"start": row["time"], "samples": []}
             trips.append(cur)
         elif prev is not None:

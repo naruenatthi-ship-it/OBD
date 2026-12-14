@@ -207,10 +207,19 @@ vps_sync() {
     # Scans and job logs can hold ECU identifiers: they stay on the Pi
     if rsync -az -e "$rsh" --exclude 'scan_*' --exclude '*.log' \
             --exclude 'predict_state.json' --exclude '.discovery.db*' --exclude '.vps_*' \
+            --exclude 'roadlab.html' --exclude '.lab-cache-*' --exclude '.lab-tmp-*' \
             "$DATA/" "$VPS_HOST:$VPS_DIR/data/" &&
         rsync -az --delete -e "$rsh" --exclude '__pycache__' \
             "$APP/" "$VPS_HOST:$VPS_DIR/app/" &&
         vps_ssh "sh $VPS_DIR/app/pi/vps-serve.sh ${VPS_WEB_PORT:-8080}"; then
+        # Return data, never code or a credential. The Pi sends any alerts.
+        if [[ "$OBD_OPTIONS" != *crv-hybrid* ]] &&
+            ! vps_ssh "cd $VPS_DIR && PYTHONPATH=app python3 -m deepal_s05.roadlab build data" |
+                PYTHONPATH="$APP" python3 -m deepal_s05.roadlab receive "$DATA"; then
+            echo "ส่งข้อมูลแล้ว แต่ยังไม่ได้รายงานใหม่ จะลองรอบหน้า" >&2
+            vps_state partial
+            return 0
+        fi
         date '+%F %T' > "$DATA/.vps_synced"
         vps_state ok
     else

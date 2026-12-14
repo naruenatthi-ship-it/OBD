@@ -452,7 +452,13 @@ class Autopilot:
                                      "ชั่วคราว ยังบันทึกการขับตามปกติ"})
 
     def discovery_keys(self, pace):
-        if not self.discovery or pace or self.watch_mtime is not None:
+        if not self.discovery or pace:
+            return []
+        # Preserve explicitly selected watch lists. Broad BMS lists from
+        # 'watch all' exclude F264 because it has experimental decoders.
+        custom = self.watch_mtime is not None
+        if custom and (len(self.watch.keys) < WATCH_PER_ROUND or
+                       not any(k[0] == "7A1" for k in self.watch.keys)):
             return []
         if self.survey.load() and (self.survey.state["paused"] or
                                    self.survey.state["pause_until_wake"]):
@@ -462,6 +468,17 @@ class Autopilot:
             if self.watch.rounds and self.watch.rounds % 60 == 0:
                 self.watch.lengths = survey_lengths(self.data_dir)
             excluded = set(self.watch.keys) | self.watch.refused
+            # Track the two-byte F264 value as raw evidence only. Both
+            # existing decoders are experimental and disagree on its units.
+            energy_key = ("7A1", "F264")
+            if self.watch.rounds % 3 == 0 and energy_key not in excluded and \
+                    0xF264 not in self.private:
+                if custom:
+                    return [energy_key]
+                return [energy_key] + self.discovery.select(
+                    self.watch.lengths, excluded, focus=False)
+            if custom:
+                return []
             return self.discovery.select(self.watch.lengths, excluded)
         except Exception:
             self.discovery_error()
@@ -526,6 +543,7 @@ class Autopilot:
                 self.watch.wake()
             if self.discovery:
                 self.discovery.wake()
+        last_sweep = self.slow.last
         try:
             snap = snapshot.take(self.elm, self.signals, self.arrays,
                                  self.capacity, slow=self.slow)
@@ -534,6 +552,7 @@ class Autopilot:
             self.state.update(status="อ่านค่าไม่ได้ (%s)" % e)
             return self.retry
         values = snap.values
+        previous = self.last_values
         self.last_values = values
         if values.get("soc") is None:
             self.state.update(time=snap.time, values=values, arrays={},
@@ -547,6 +566,17 @@ class Autopilot:
                 pass  # the next round reads the wheels again
         logged = snap
         self.reload_watch()
+        evidence = {}
+        if self.discovery:
+            from .road_events import event
+            prior_time = getattr(self, "last_observation", snap.time)
+            tag = event(previous, values, snap.time - prior_time)
+            self.last_observation = snap.time
+            evidence = {"lab_car": "deepal-s05", "lab_event": tag or "",
+                        "cells_fresh": int(self.slow.last != last_sweep or
+                                           self.slow.last is None),
+                        "probe_id_1": "", "probe_raw_1": "",
+                        "probe_id_2": "", "probe_raw_2": ""}
         if self.watch is not None:
             extra = {}
             lap = self.watch.lap_s
@@ -555,12 +585,15 @@ class Autopilot:
                 selected = self.discovery_keys(pace)
                 extra = self.watch.round(self.elm, pace or
                                          WATCH_PER_ROUND - len(selected))
-                # Rotating keys go only to the learner. Adding them as CSV
-                # columns would rewrite the whole drive file every round.
+                # Fixed slots avoid rewriting the day's CSV for every new DID.
                 if self.discovery and not pace:
                     learned = dict(extra)
-                    for key in selected:
+                    for slot, key in enumerate(selected, 1):
                         self.watch.read_one(self.elm, key, learned)
+                        raw = learned.get("did_%s_%s" % key)
+                        if raw:
+                            evidence["probe_id_%d" % slot] = "_".join(key)
+                            evidence["probe_raw_%d" % slot] = raw
                     self.learn(learned)
             except (ElmError, OSError):
                 pass  # the next round reconnects if it is gone
@@ -574,6 +607,7 @@ class Autopilot:
                                           max(len(self.watch.keys), 1)))
                 except OSError:
                     pass
+            extra.update(evidence)
             if extra:
                 # raw hex is for the file only, not the dashboard
                 logged = snapshot.Snapshot(snap.time,
@@ -665,6 +699,7 @@ class Autopilot:
         self.still_since = None
         if self.awake_since is not None:
             self.awake_since = None
+            self.last_values = {}
             self.close_drive_log()
             self.survey.flush()
             self.learn()

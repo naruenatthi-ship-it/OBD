@@ -180,11 +180,30 @@ def analyse(samples):
     return None
 
 
+def known_keys(vehicle):
+    return {(s.header, "%04X" % s.did)
+            for s in vehicle.signals + pids.WHEEL_SIGNALS}
+
+
+def eligible_key(key, known, private):
+    if len(key) != 2 or key in known:
+        return False
+    header, did = key
+    # Skip telematics, functional addressing and identification DIDs.
+    return (re.fullmatch("7[0-9A-F]{2}", header) is not None and
+            header not in ("706", "7DF") and
+            re.fullmatch("[0-9A-F]{4}", did) is not None and
+            not 0xF180 <= int(did, 16) <= 0xF19F and
+            int(did, 16) not in private)
+
+
 class Discovery:
     def __init__(self, folder, vehicle, private):
         self.private = set(private)
-        self.known = {(s.header, "%04X" % s.did)
-                      for s in vehicle.signals + pids.WHEEL_SIGNALS}
+        self.known = known_keys(vehicle)
+        self.report_path = os.path.join(folder, ".vps_lab")
+        self.report_stamp = None
+        self.priority = set()
         self.db = sqlite3.connect(os.path.join(folder, ".discovery.db"),
                                   timeout=0.1)
         self.db.execute("CREATE TABLE IF NOT EXISTS history "
@@ -224,20 +243,28 @@ class Discovery:
             self.save()
 
     def eligible(self, key):
-        if len(key) != 2 or key in self.known:
-            return False
-        header, did = key
-        # Skip telematics, functional addressing and identification DIDs.
-        return (re.fullmatch("7[0-9A-F]{2}", header) is not None and
-                header not in ("706", "7DF") and
-                re.fullmatch("[0-9A-F]{4}", did) is not None and
-                not 0xF180 <= int(did, 16) <= 0xF19F and
-                int(did, 16) not in self.private)
+        return eligible_key(key, self.known, self.private)
+
+    def refresh_priority(self):
+        # This is only a ranking. The local survey and privacy filters
+        # decide which keys, if any, may be read.
+        try:
+            stamp = os.stat(self.report_path).st_mtime_ns
+            if self.report_stamp == stamp:
+                return
+            with open(self.report_path, encoding="utf-8") as f:
+                keys = json.load(f)["priority"]
+            self.priority = {tuple(k.split("_")) for k in keys if isinstance(k, str)}
+            self.report_stamp = stamp
+        except (KeyError, OSError, TypeError, ValueError):
+            self.priority = set()
 
     def wake(self):
         self.session = os.urandom(6).hex()
+        self.group = []
+        self.group_reads = 0
 
-    def select(self, lengths, watched):
+    def select(self, lengths, watched, focus=True):
         """Reserve at most two of the eight normal slots. Revisit changing
         DIDs more often, but always keep one slot for the full rotation."""
         pool = sorted(k for k, n in lengths.items() if k not in watched
@@ -246,12 +273,32 @@ class Discovery:
             return []
         first = pool[self.cursor % len(pool)]
         self.cursor += 1
-        focus = [k for k in pool if k in self.changed and k != first]
         if not focus:
             return [first]
-        second = focus[self.focus % len(focus)]
-        self.focus += 1
-        return [first, second]
+        self.refresh_priority()
+        # One full-rotation slot, one small group for ~10 minutes: a long
+        # scan alone samples each key too rarely to see slow tyre changes.
+        if not self.group or self.group_reads >= 64:
+            changed = [k for k in pool if k in self.changed]
+            priority = [k for k in pool if k in self.priority]
+            choices = priority if priority and self.focus % 2 == 0 else changed
+            if not choices:
+                choices = [k for k in pool if k[0] in ("700", "780")] or pool
+            anchor = choices[(self.focus // 2 if priority else self.focus) % len(choices)]
+            self.focus += 1
+            header, did = anchor
+            neighbors = [(header, "%04X" % (int(did, 16) + delta))
+                         for delta in (0, 1, 2, 3, -1, -2, -3)]
+            self.group = [k for k in neighbors if k in pool][:4]
+            self.group_reads = 0
+        group = [k for k in self.group if k in pool]
+        if not group:
+            self.group = []
+            return [first]
+        # First get three close readings of the anchor to establish its pace.
+        second = group[0] if self.group_reads < 3 else group[self.group_reads % len(group)]
+        self.group_reads += 1
+        return [first] if first == second else [first, second]
 
     def schedule(self, key):
         samples = self.samples[key]

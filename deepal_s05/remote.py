@@ -8,9 +8,10 @@ import csv
 import datetime
 import glob
 import json
+import math
 import os
 import re
-from . import snapshot
+from . import datafiles, snapshot
 
 ARRAY_KEY = re.compile(r"^(cells|temps)_(\d+)$")
 
@@ -21,17 +22,40 @@ class LatestFile:
 
     def __init__(self, data_dir):
         self.data_dir = data_dir
+        self._cached = None
 
     def latest_row(self):
-        paths = glob.glob(os.path.join(self.data_dir, "drive_*.csv"))
-        if not paths:
-            return None
-        path = max(paths, key=os.path.getmtime)
-        last = None
-        with open(path, newline="", encoding="utf-8", errors="replace") as f:
-            for last in csv.DictReader(snapshot.no_nul(f)):
+        # Syncing an old file again should not turn it into today's reading.
+        files = []
+        for path in glob.glob(os.path.join(self.data_dir, "drive_*.csv")):
+            try:
+                stat = os.stat(path)
+            except OSError:
+                continue
+            date = datafiles.recorded_time(os.path.basename(path), stat.st_mtime)
+            files.append((date, path, stat.st_ino, stat.st_mtime_ns, stat.st_size))
+        for stamp in sorted(files, reverse=True):
+            # /data is polled every two seconds. Reparse a multi-MB drive
+            # only after a change, including an atomic rsync replacement.
+            cached = self._cached
+            if cached and cached[0] == stamp:
+                return cached[1]
+            last = None
+            try:
+                with open(stamp[1], newline="", encoding="utf-8",
+                          errors="replace") as f:
+                    for row in snapshot.recorded_rows(f):
+                        try:
+                            datetime.datetime.fromisoformat(row.get("time", ""))
+                        except ValueError:
+                            continue
+                        last = row
+            except (OSError, csv.Error):
                 pass
-        return last
+            if last:
+                self._cached = (stamp, last)
+                return last
+        return None
 
     def json(self):
         row = self.latest_row()
@@ -46,13 +70,21 @@ class LatestFile:
                 try:
                     num = float(v)
                 except (TypeError, ValueError):
-                    continue
+                    num = None
+                if num is not None and not math.isfinite(num):
+                    num = None
                 if m:
                     arrays.setdefault(m.group(1), {})[int(m.group(2))] = num
-                elif k not in ("elapsed_s",):
+                elif num is not None and k != "elapsed_s" and not k.startswith(
+                        ("did_", "probe_")):
                     data["values"][k] = num
-            data["arrays"] = {k: [v[i] for i in sorted(v)]
-                              for k, v in arrays.items()}
+            for key, readings in arrays.items():
+                # Preserve physical indexes on the remote dashboard too.
+                if None not in readings.values() and min(readings) == 1 and \
+                        max(readings) == len(readings):
+                    data["arrays"][key] = [readings[i] for i in sorted(readings)]
+                elif any(v is not None for v in readings.values()):
+                    data["errors"][key] = "อ่านข้อมูลไม่ครบชุด"
             try:
                 t = datetime.datetime.fromisoformat(row["time"])
                 data["time"] = t.timestamp()

@@ -12,7 +12,6 @@ import re
 import socket
 import time
 
-import serial
 
 PROMPT = b">"
 
@@ -118,6 +117,7 @@ def open_port(port, baudrate=38400, timeout=1.0):
     if port.startswith("ble://"):
         from .ble import open_ble
         return open_ble(port, timeout)
+    import serial  # the VPS only reads files and has no adapter
     if "://" in port:
         return serial.serial_for_url(port, timeout=timeout)
     return serial.Serial(port, baudrate=baudrate, timeout=timeout)

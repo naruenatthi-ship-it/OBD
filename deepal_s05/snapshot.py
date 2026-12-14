@@ -19,6 +19,13 @@ def no_nul(lines):
         yield line.replace("\0", "") if "\0" in line else line
 
 
+def recorded_rows(lines):
+    """Only complete rows: a power cut can truncate or join two records."""
+    for row in csv.DictReader(no_nul(lines)):
+        if None not in row and None not in row.values():
+            yield row
+
+
 def read_signals(elm, signals, capacity):
     """Read each DID once and decode every signal that uses it.
     Returns {key: (raw_bytes_or_None, value_or_None, error_or_None)}."""
@@ -97,6 +104,8 @@ def apply_groups(values, errors, raw, groups):
     arrays = {}
     for g in groups:
         arr = g.collect(values)
+        if not arr and g.members:
+            errors[g.key] = "อ่านข้อมูลไม่ครบชุด"
         for k in g.members:
             values.pop(k, None)
             errors.pop(k, None)
@@ -105,12 +114,12 @@ def apply_groups(values, errors, raw, groups):
             continue
         arrays[g.key] = arr
         values.update(array_summary(g.key, arr))
-        if g.key == "cells":
-            values.setdefault("cell_v_max", max(arr))
-            values.setdefault("cell_v_min", min(arr))
-        elif g.key == "temps":
-            values.setdefault("batt_temp_max", max(arr))
-            values.setdefault("batt_temp_min", min(arr))
+        prefix = {"cells": "cell_v", "temps": "batt_temp"}.get(g.key)
+        if prefix:
+            for bound in ("min", "max"):
+                key = prefix + "_" + bound
+                if values.get(key) is None:
+                    values[key] = values[g.key + "_" + bound]
     return arrays
 
 
@@ -156,7 +165,7 @@ class CsvLog:
     adds the column by rewriting the file once."""
 
     def __init__(self, path, label=""):
-        self.path = path
+        self.path = os.fspath(path)
         self.label = label
         self.file = None
         self.writer = None
@@ -196,17 +205,23 @@ class CsvLog:
         joined to the next one) loses its extra fields, not the rest of
         the file: on 13 Nov that one row stopped the rewrite and four
         hours of a 4 MB recording were gone."""
-        self.file.close()
-        with open(self.path, newline="", encoding="utf-8",
-                  errors="replace") as f:
-            rows = list(csv.DictReader(no_nul(f)))
         fields = list(self.writer.fieldnames) + missing
+        self.file.close()
+        self.writer = None  # allow a retry after a failed rewrite
         tmp = self.path + ".tmp"
-        with open(tmp, "w", newline="", encoding="utf-8") as f:
+        with open(self.path, newline="", encoding="utf-8",
+                  errors="replace") as source, \
+                open(tmp, "w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fields, restval="", extrasaction="ignore")
             w.writeheader()
-            for row in rows:
-                row.pop(None, None)
+            for row in csv.DictReader(no_nul(source)):
+                extra = row.pop(None, None)
+                if None in row.values():
+                    continue
+                if extra and not extra[0].startswith(row.get("time", "")[:10] + "T"):
+                    # Recover a complete first record only if the next
+                    # timestamp begins exactly at the first extra column.
+                    continue
                 w.writerow(row)
             f.flush()
             os.fsync(f.fileno())
@@ -223,7 +238,14 @@ class CsvLog:
                 header = next(csv.reader(no_nul(f)), None)
         except OSError:
             pass
+        # Never concatenate this boot's first row onto an unfinished row.
+        if header:
+            with open(self.path, "rb") as source:
+                source.seek(-1, os.SEEK_END)
+                needs_newline = source.read(1) not in (b"\n", b"\r")
         self.file = open(self.path, "a", newline="", encoding="utf-8")
+        if header and needs_newline:
+            self.file.write("\n")
         self.writer = csv.DictWriter(self.file, header or fields,
                                      restval="", extrasaction="ignore")
         if not header:

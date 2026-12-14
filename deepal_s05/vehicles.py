@@ -18,6 +18,7 @@ class GroupArray:
     members: tuple
     low: float = float("-inf")
     high: float = float("inf")
+    require_all: bool = False
 
     def collect(self, values):
         out = []
@@ -25,6 +26,10 @@ class GroupArray:
             v = values.get(k)
             if isinstance(v, (int, float)) and self.low < v < self.high:
                 out.append(v)
+            elif self.require_all:
+                # The index identifies a physical cell/sensor. Removing a
+                # missing member would renumber every subsequent reading.
+                return []
         return out
 
 
@@ -110,9 +115,11 @@ DEEPAL_RULES = [
 def deepal_s05(**_):
     groups = [
         GroupArray("cells", "แรงดันรายเซลล์", "V",
-                   tuple(s.key for s in pids.CELL_SIGNALS), 2.0, 4.0),
+                   tuple(s.key for s in pids.CELL_SIGNALS), 2.0, 4.0,
+                   require_all=True),
         GroupArray("temps", "อุณหภูมิในแพ็ก", "C",
-                   tuple(s.key for s in pids.TEMP_SIGNALS), -40, 120),
+                   tuple(s.key for s in pids.TEMP_SIGNALS), -40, 120,
+                   require_all=True),
     ]
     return Vehicle(
         key="deepal-s05", name="Deepal S05", protocol="6",

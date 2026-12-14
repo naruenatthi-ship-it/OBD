@@ -68,7 +68,10 @@ def auto(tmp_path):
     for name, body in {
             "nmcli": 'echo "$WIFI:wlan0"',
             "rsync": 'echo rsync >> "$CALLS"; exit "${RSYNC_RC:-0}"',
-            "ssh": 'echo ssh >> "$CALLS"',
+            "ssh": """echo ssh >> "$CALLS"
+case "$*" in
+    *roadlab*) echo '{"version":1,"trips":0,"priority":[],"baseline":[],"leads":{},"cells":{"watch":[]},"pressure":[],"hypotheses":[]}' ;;
+esac""",
             "sleep": "exit 0"}.items():
         (bin_ / name).write_text("#!/bin/sh\n" + body + "\n")
         (bin_ / name).chmod(0o755)
@@ -83,6 +86,8 @@ def auto(tmp_path):
         env = dict(os.environ, OBD_CONF=str(conf), OBD_DATA=str(data),
                    PATH="%s:%s" % (bin_, os.environ["PATH"]), WIFI=wifi,
                    CALLS=str(calls), RSYNC_RC=str(rsync_rc))
+        env.pop("TELEGRAM_BOT_TOKEN", None)
+        env.pop("TELEGRAM_CHAT_ID", None)
         rc = subprocess.run(["bash", OBD, "vps", "auto"], env=env,
                             capture_output=True, text=True).returncode
         state = data / ".vps_state"

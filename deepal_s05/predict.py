@@ -19,13 +19,14 @@ import datetime
 import glob
 import html
 import json
+import math
 import os
 import re
 import statistics
 from dataclasses import dataclass, field
 
 from .analysis import linear_fit
-from . import snapshot
+from . import pids, snapshot
 
 OK, WATCH, WARN, NODATA = "ok", "watch", "warn", "nodata"
 LEVEL_TEXT = {OK: "ปกติ", WATCH: "เฝ้าดู", WARN: "ควรให้ช่างตรวจ",
@@ -59,7 +60,7 @@ def num(text):
         v = float(text)
     except (TypeError, ValueError):
         return None
-    return v if v == v else None
+    return v if math.isfinite(v) else None
 
 
 def parse_time(text):
@@ -74,14 +75,14 @@ def read_rows(paths):
     for p in paths:
         try:
             with open(p, newline="", encoding="utf-8", errors="replace") as f:
-                rows.extend(csv.DictReader(snapshot.no_nul(f)))
+                rows.extend(snapshot.recorded_rows(f))
         except (OSError, csv.Error):
             continue
     return rows
 
 
 SLIM_KEYS = ("time", "soc", "pack_voltage", "pack_current", "batt_temp_max",
-             "motor_rpm", "motor_torque", "motor_temp", "inverter_temp")
+             "motor_rpm", "speed_kmh", "motor_torque", "motor_temp", "inverter_temp")
 
 
 def read_drive(folder, patterns=("drive_*.csv",), days=90, cell_every=10):
@@ -101,13 +102,7 @@ def read_drive(folder, patterns=("drive_*.csv",), days=90, cell_every=10):
     for p in sorted(paths):
         try:
             with open(p, newline="", encoding="utf-8", errors="replace") as f:
-                for n, r in enumerate(csv.DictReader(snapshot.no_nul(f))):
-                    if None in r:
-                        # more fields than the header: a row cut by a power
-                        # cut joined to the next, its values in the wrong
-                        # columns (20 Nov: odometer 48,391 km "driven",
-                        # motor 396 C)
-                        continue
+                for n, r in enumerate(snapshot.recorded_rows(f)):
                     slim = {k: r.get(k) for k in SLIM_KEYS if r.get(k)}
                     soc = num(r.get("soc"))
                     if n % cell_every == 0 or (soc is not None and soc >= 95):
@@ -189,15 +184,24 @@ def trend_finding(key, part, points, limit, rising, unit, fmt="%.2f",
 
 # --------------------------------------------------------------- sessions
 
+def motion_rpm(row):
+    """Approximate motion from speed in files with no motor RPM column."""
+    rpm = num(row.get("motor_rpm"))
+    if rpm is not None:
+        return abs(rpm)
+    return abs(num(row.get("speed_kmh")) or 0) * pids.RPM_PER_KMH
+
+
 def sessions(rows):
     """Split autopilot drive_*.csv rows into sessions at gaps in time,
     each labelled "drive", "charge" or "idle"."""
+    from . import soh
     out, cur, prev = [], None, None
     for r in rows:
         t = parse_time(r.get("time"))
         if t is None:
             continue
-        if prev is None or (t - prev).total_seconds() > SESSION_GAP_S:
+        if prev is None or t < prev or (t - prev).total_seconds() > SESSION_GAP_S:
             cur = []
             out.append(cur)
         r["_t"] = t  # in place: a copy per row is too much for a Pi Zero
@@ -207,16 +211,17 @@ def sessions(rows):
     for s in out:
         if len(s) < 5:
             continue
-        rpm = [abs(num(r.get("motor_rpm")) or 0) for r in s]
         cur_a = [num(r.get("pack_current")) for r in s]
         cur_a = [c for c in cur_a if c is not None]
         kind = "idle"
-        if sum(1 for x in rpm if x > 500) >= 3:
+        if sum(1 for r in s if motion_rpm(r) > 500) >= 3:
             kind = "drive"
         elif cur_a and statistics.median(cur_a) < -2:
             kind = "charge"
         result.append((kind, s))
-    return result
+    # Pull out an uninterrupted charge even if the car plugged in right
+    # after driving. Cost and thermal history need the same split as SOH.
+    return soh.split_charges(result)
 
 
 def energy_kwh(rows, sign=None):
@@ -224,7 +229,9 @@ def energy_kwh(rows, sign=None):
     only, -1 charge only (as a positive number), None both as |E|."""
     total = 0.0
     for a, b in zip(rows, rows[1:]):
-        dt = min((b["_t"] - a["_t"]).total_seconds(), 60)
+        dt = (b["_t"] - a["_t"]).total_seconds()
+        if not 0 < dt <= 60:
+            continue
         v, i = num(a.get("pack_voltage")), num(a.get("pack_current"))
         if v is None or i is None:
             continue
