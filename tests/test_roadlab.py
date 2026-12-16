@@ -122,3 +122,50 @@ def test_autopilot_fixed_slots_capture_energy_and_events(tmp_path, monkeypatch):
     rows = next(roadlab.read_blocks(path))
     assert rows[0]["f264"] == 0x1234
     assert rows[1]["lab_event"] == "start"
+
+
+def test_phone_summary_in_one_existing_message(tmp_path):
+    drive(tmp_path, 1)
+    (tmp_path / "survey.json").write_text(json.dumps(
+        {"tasks": [{"start": 0, "end": 19, "next": 10}], "found": 3}))
+    report = roadlab.analyze(tmp_path)
+    report["hunt"]["estimate"] = 95.5
+    report["hunt"]["evidence"]["targets"]["700_F1FB"] = {"points": 72}
+    page = roadlab_page.render(report)
+    sent = []
+    now = datetime.datetime(2026, 1, 1, 9)
+    for i in range(3):
+        roadlab.notify(tmp_path, report, lambda *args: sent.append(args), now)
+    assert len(sent) == 1 and "สรุปทริป" in sent[0][0]
+    text = sent[0][1]
+    for expected in ("สำรวจแล้ว 10 จาก 20", "ตอบกลับ 3", "SOH ประเมินจากการขับ 95.5%",
+                     "น้ำหล่อเย็นยังไม่ยืนยัน", "700 F1FB ได้ 72 จุด", "ลมยาง"):
+        assert expected in text and expected in page
+    assert "\\n" not in text
+    assert "01/01/2026 08:20" in text
+    assert not (tmp_path / "connection").exists()
+
+
+def test_phone_summary_without_trip_waits_retries_and_uses_recording_date(tmp_path):
+    report = roadlab.analyze(tmp_path)
+    sent = []
+    send = lambda *args: sent.append(args)
+    now = datetime.datetime(2026, 1, 1, 9)
+    roadlab.notify(tmp_path, report, send, now)
+    assert not sent
+    report.update(last=now.isoformat(), trips=1)
+    roadlab.notify(tmp_path, report, send, now)
+    assert not sent
+    def offline(*args):
+        raise OSError()
+    later = now + datetime.timedelta(minutes=20)
+    with pytest.raises(OSError):
+        roadlab.notify(tmp_path, report, offline, later)
+    roadlab.notify(tmp_path, report, send, later)
+    assert len(sent) == 1 and "SOH ยังอ่านตรง" in sent[0][1]
+    tomorrow = later + datetime.timedelta(days=1)
+    roadlab.notify(tmp_path, report, send, tomorrow)
+    assert len(sent) == 1
+    report.update(last=(now + datetime.timedelta(days=1)).isoformat())
+    roadlab.notify(tmp_path, report, send, tomorrow)
+    assert len(sent) == 2 and "02/01/2026" in sent[1][1]

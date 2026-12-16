@@ -101,3 +101,44 @@ def summary(folder):
         "f264_tests": dict(zip(("remaining_x0.01", "used_x0.001", "learned"), energy)),
         "unverified": evidence(hunt),
     }
+
+
+def phone_lines(report):
+    """Short text for the Pi's existing phone notifications and dashboard."""
+    lines = []
+    scan = report.get("survey") or {}
+    done, total = number(scan.get("completed")), number(scan.get("planned"))
+    if total and done is not None and done <= total:
+        text = "สำรวจแล้ว %s จาก %s รหัส" % (format(done, ","), format(total, ","))
+        found = number(scan.get("answered"))
+        if found is not None:
+            text += " · ตอบกลับ %s" % format(found, ",")
+        if scan.get("paused"):
+            text += " · พักอยู่"
+        elif scan.get("waiting_for_wake"):
+            text += " · รอเปิดรถครั้งต่อไป"
+        lines.append(text)
+    hunt = report.get("hunt") or {}
+    estimate = number(hunt.get("estimate"), 0, 130)
+    if estimate is None:
+        lines.append("SOH ยังอ่านตรงจากแบตไม่ได้ · รอข้อมูลขับเพิ่ม")
+    else:
+        lines.append("SOH ประเมินจากการขับ %g%% · ยังอ่านตรงจากแบตไม่ได้" % estimate)
+    leads = evidence(hunt)
+    if leads["soh_candidates"]:
+        lines.append("รหัสที่อาจเกี่ยวกับ SOH %s · ยังไม่ยืนยัน" %
+                     leads["soh_candidates"][0]["did"].replace("_", " "))
+    target = leads["targets"].get("700_F1FB")
+    if leads["thermal_candidates"]:
+        top = leads["thermal_candidates"][0]
+        lines.append("น้ำหล่อเย็นยังไม่ยืนยัน · รหัส %s เปลี่ยนตาม%s" %
+                     (top["did"].replace("_", " "), top["reference"]))
+    elif target and target["points"]:
+        lines.append("น้ำหล่อเย็นยังไม่ยืนยัน · เก็บตัวอย่าง 700 F1FB ได้ %d จุด" %
+                     target["points"])
+    else:
+        lines.append("น้ำหล่อเย็นยังไม่ยืนยัน · รอข้อมูลเพิ่ม")
+    tyres = len(report.get("pressure", []))
+    lines.append("ลมยางพบเบาะแส %d กลุ่ม · ยังไม่ยืนยัน" % tyres if tyres else
+                 "ลมยางยังไม่พบรหัสที่เข้าเกณฑ์")
+    return lines

@@ -233,6 +233,7 @@ def read_json(path, default=None):
 
 
 def analyze(folder, research=False):
+    from .progress import survey_progress
     folder = Path(folder)
     cache = folder / CACHE
     cache.mkdir(exist_ok=True)
@@ -274,7 +275,8 @@ def analyze(folder, research=False):
     trip_insights.join_drives(trips)
     hunt = signal_hunt.report(trips[-120:])
     sources = formula_research.catalog(folder) if research else {}
-    return {"hunt": hunt, "insights": trip_insights.report(folder, trips),
+    return {"survey": survey_progress(folder),
+            "hunt": hunt, "insights": trip_insights.report(folder, trips),
             "clips": blackbox.timeline(trips, faults),
             "research": formula_research.rank(trips, sources),
             "version": 1, "last": trips[-1]["end"] if trips else None,
@@ -300,6 +302,7 @@ def trip_message(drive, clips):
 
 
 def notify(folder, report, send, now=None):
+    from .progress import phone_lines
     now = now or datetime.now()
     state = Path(folder) / ".vps_lab_notified"
     seen = set(read_json(state, []))
@@ -334,21 +337,39 @@ def notify(folder, report, send, now=None):
         age = (now - predict.parse_time(drive["end"])).total_seconds()
         if drive["start"] > max(sent, default="") and 600 <= age <= (604800 if sent else 86400):
             ready.append(drive)
+    # Fold progress into an existing message. If there is no trip or
+    # finding to send, deliver it once after the day's recording goes quiet.
+    last = predict.parse_time(report.get("last"))
+    day_key = "progress_" + last.date().isoformat() if last and not last.tzinfo else None
+    digest = ""
+    if day_key and day_key not in seen and report.get("trips") and (
+            ready or due or (now - last).total_seconds() >= 600):
+        digest = "ความคืบหน้าแกะรหัส · ข้อมูลถึง %s\n%s" % (
+            last.strftime("%d/%m/%Y %H:%M"), "\n".join(phone_lines(report)))
     for drive in ready[:5]:
         text = trip_message(drive, report.get("clips", []))
+        if drive is ready[-1] and digest:
+            text += "\n\n" + digest
         if drive is ready[-1] and due:
             text += "\nผลใหม่จากการวิเคราะห์เบื้องต้น\n" + "\n".join(findings[k] for k in due[:6])
         send("สรุปทริป S05 " + drive["start"][:16].replace("T", " "), text[:3400], "default")
         sent.add(drive["start"])
         atomic_write(Path(folder) / ".vps_trip_sent", json.dumps(sorted(sent)[-100:]))
         if drive is ready[-1]:
+            if digest:
+                seen.add(day_key)
+                digest = ""
             seen.update(due[:6])
             atomic_write(state, json.dumps(sorted(seen)))
             due = due[6:]
-    if due:
+    if due or digest:
         text = "\n".join(findings[key] for key in due[:6])
+        if digest:
+            text = digest + ("\n\n" + text if text else "")
         send("ผลวิเคราะห์ S05 เบื้องต้น", text[:3000] +
              "\nดูรายละเอียดในหน้า วิเคราะห์อัตโนมัติ", "default")
+        if digest:
+            seen.add(day_key)
     atomic_write(state, json.dumps(sorted(seen.union(due[:6]))))
 
 

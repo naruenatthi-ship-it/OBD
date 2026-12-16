@@ -4,7 +4,7 @@ from html import escape
 import json
 from pathlib import Path
 
-from . import insights_page, road_events, roadlab, ui
+from . import insights_page, progress, road_events, roadlab, ui
 
 TITLE = "วิเคราะห์อัตโนมัติ"
 CSS = """
@@ -118,6 +118,7 @@ def render(report):
     header = ('<section class="card lab-head"><strong>%d ช่วงการใช้งาน</strong>'
               '<p>ข้อมูลถึง %s · ผลเบื้องต้น ยังไม่ยืนยัน</p>' %
               (report["trips"], updated))
+    header += paragraphs(progress.phone_lines(report))
     if report["skipped"]:
         header += "<p>ข้ามไฟล์ที่อ่านไม่สำเร็จ %d ไฟล์</p>" % report["skipped"]
     events = "".join('<div class="lab-line"><span>%s</span><b>%d ครั้ง</b></div>'
