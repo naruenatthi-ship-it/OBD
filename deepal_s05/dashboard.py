@@ -305,6 +305,11 @@ LAB_LINK = ('<a class="item lab-link" href="/lab"><span class="badge k-csv">'
 
 def tools_page(local=False, lab=False):
     parts = ['<div class="list">' + LAB_LINK + '</div>'] if lab else []
+    if local and lab:
+        from . import report_link
+        parts.append('<section class="card"><b>รายงานส่วนตัว · GitHub</b><p>%s</p>'
+                     '<small>เปิดหรือปิดการส่งใน Termius ด้วยเมนูเชื่อมรายงาน</small></section>'
+                     % html.escape(report_link.status()))
     for section, tiles in TOOLS + ((MARK_TOOL, WIFI_TOOL) if local else ()):
         parts.append('<div class="label">%s</div><div class="tiles">' % section)
         for href, ic, title, sub, color in tiles:

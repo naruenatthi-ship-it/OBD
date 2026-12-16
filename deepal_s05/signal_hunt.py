@@ -78,7 +78,8 @@ def health(groups, estimates):
                     if len(errors) >= 2 and median(errors) <= 6 and errors[-1] <= 6:
                         evidence.append((round(median(errors), 2), key, "%s ÷ %d (%s) "
                                          "ต่างจากค่าประเมิน %.1f จุดเปอร์เซ็นต์ ใน %d ช่วง" %
-                                         (label, scale, unit, median(errors), len(errors))))
+                                         (label, scale, unit, median(errors), len(errors)),
+                                         offset, width, scale, unit, len(errors)))
     return sorted(evidence)[:4], sorted(rated)
 
 
@@ -126,7 +127,8 @@ def cooling(groups, cold):
             results.append((r2, key, "%s − %d ได้ %d–%d °C · เทียบ%s R² %.2f · %d จุด" %
                             (label, shift, min(values)-shift, max(values)-shift,
                              source, r2, len(values)),
-                            {(i, p[0] // 60): v-shift for i, p, v in samples}))
+                            {(i, p[0] // 60): v-shift for i, p, v in samples}, offset, shift, min(values)-shift,
+                            max(values)-shift, len(values), source))
     results.sort(key=lambda x: -x[0])
     pairs = []
     for i, a in enumerate(results[:8]):
@@ -162,7 +164,25 @@ def report(trips):
             constant.append("7A1 F264 สูตร 100 − A/68 เปลี่ยนตาม SOC (R² %.2f) "
                             "จึงตัดออกจากตัวเลือก SOH" % fit[2])
     thermal, fan, pairs = cooling(groups, cold)
-    return {"soh": [e[2] for e in candidates], "fixed": constant,
+    # Structured evidence for the optional private progress report. Counts
+    # refer to sampled points (up to 32 per recording), not all ECU reads.
+    targets = {}
+    for header, did in FOCUS + (("7A1", "F264"),):
+        name = header + "_" + did
+        pts = groups.get(name, [])
+        if not pts:
+            continue
+        values = [p[5][0] for _, p in pts]
+        targets[name] = {"points": len(pts), "sessions": len({i for i, _ in pts}),
+                         "soc_span": max(p[1] for _, p in pts) - min(p[1] for _, p in pts),
+                         "first_byte_changes": len(set(values)) > 1}
+        if name == "700_F1FB":
+            targets[name].update(min_c=min(values)-40, max_c=max(values)-40)
+    return {"evidence": {"targets": targets,
+                         "soh": [[e[1], e[0], *e[3:]] for e in candidates],
+                         "thermal": [[e[1], round(e[0], 3), *e[4:]] for e in thermal],
+                         "fan": [e[0] for e in fan]},
+            "soh": [e[2] for e in candidates], "fixed": constant,
             "estimate": round(median(list(estimates.values())[-8:]), 1) if estimates else None,
             "cooling": [r[2] for r in thermal], "pairs": pairs, "fan": [r[1] for r in fan],
             "focus": ["_".join(k) for k in FOCUS] + [e[1] for e in candidates + thermal]

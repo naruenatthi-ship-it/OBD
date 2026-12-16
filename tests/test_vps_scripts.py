@@ -78,12 +78,20 @@ esac""",
     data = tmp_path / "data"
     data.mkdir()
 
-    def go(wifi, hotspot="on", rsync_rc=0, host="u@vps"):
+    def go(wifi, hotspot="on", rsync_rc=0, host="u@vps", linked=False):
+        home = tmp_path / "home"
+        if linked:
+            connection = home / ".config/deepal-obd/reports/connection"
+            connection.parent.mkdir(parents=True, exist_ok=True)
+            # Invalid local config must fail without any external request.
+            connection.write_text("{}")
+
         conf = tmp_path / "conf"
         conf.write_text("VPS_HOST=%s\nVPS_HOTSPOT=%s\n" % (host, hotspot))
         calls = tmp_path / "calls"
         calls.write_text("")
         env = dict(os.environ, OBD_CONF=str(conf), OBD_DATA=str(data),
+                   HOME=str(home), OBD_APP=os.path.abspath(os.path.join(os.path.dirname(OBD), "..")),
                    PATH="%s:%s" % (bin_, os.environ["PATH"]), WIFI=wifi,
                    CALLS=str(calls), RSYNC_RC=str(rsync_rc))
         env.pop("TELEGRAM_BOT_TOKEN", None)
@@ -114,3 +122,9 @@ def test_vps_auto_retries_then_reports_failure(auto):
 
 def test_vps_auto_quiet_without_vps(auto):
     assert auto("home", host="") == (0, None, [])
+
+
+def test_failed_report_does_not_retry_vps_or_interrupt_autopilot(auto, tmp_path):
+    rc, state, calls = auto("home", linked=True)
+    assert rc == 0 and state == "ok" and calls.count("rsync") == 2
+    assert "failed" in (tmp_path / "home/.config/deepal-obd/reports/state").read_text()

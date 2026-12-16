@@ -54,6 +54,8 @@ usage() {
   wifi order 2 1 3      เรียงลำดับใหม่ทั้งหมด
   wifi use หมายเลข      ย้ายไปวงนี้เดี๋ยวนี้
   wifi remove หมายเลข   ลบ WiFi ที่จำไว้
+  link             เชื่อมสรุปกับ GitHub ส่วนตัวครั้งแรก (ป้อนรหัสแบบซ่อนบน Pi)
+  link status / preview / sync / off   สถานะ / ดูข้อมูลที่จะส่ง / ส่งทันที / ยกเลิก
   vps setup ผู้ใช้@เครื่อง [พอร์ตเว็บ]  ตั้งให้ส่งข้อมูลขึ้น VPS ทุก 15 นาที ดูรถจากที่ไหนก็ได้
   vps sync / vps   ส่งข้อมูลขึ้น VPS เดี๋ยวนี้ / ดูสถานะ (ปกติส่งเองทันทีที่ต่อเน็ตได้)
   vps hotspot on|off  ส่งตอนใช้ Hotspot มือถือด้วยไหม (เริ่มต้น on)
@@ -195,6 +197,18 @@ vps_state() {
     echo "$1 $(date '+%F %T')" > "$DATA/.vps_state" 2>/dev/null || true
 }
 
+private_report() {
+    if [[ "$OBD_OPTIONS" == *crv-hybrid* && "$1" != off ]]; then
+        echo "รายงานนี้รองรับเฉพาะ Deepal S05" >&2
+        return 1
+    fi
+    if [[ "$1" = setup || "$1" = menu ]] && [ -z "$VPS_HOST" ]; then
+        echo "ต้องตั้งการซิงก์ VPS ก่อน จึงจะมีรายงานอัตโนมัติ" >&2
+        return 1
+    fi
+    (cd "$APP" && python3 -m deepal_s05.report_link "$1" "$DATA")
+}
+
 vps_sync() {
     if [ -z "${VPS_HOST:-}" ]; then
         echo "ยังไม่ได้ตั้ง VPS: obd vps setup ผู้ใช้@เครื่อง"
@@ -222,6 +236,11 @@ vps_sync() {
         fi
         date '+%F %T' > "$DATA/.vps_synced"
         vps_state ok
+        # Optional publishing must never turn a successful VPS sync into a retry.
+        if [[ "$OBD_OPTIONS" != *crv-hybrid* ]] &&
+            [ -f "$HOME/.config/deepal-obd/reports/connection" ]; then
+            private_report auto || echo "จะลองส่งรายงานส่วนตัวใหม่ในรอบถัดไป" >&2
+        fi
     else
         vps_state fail
         return 1
@@ -465,6 +484,13 @@ do_command() {
             web ;;
         web)     web ;;
         telegram) telegram "$@" ;;
+        link)
+            private_report "${1:-menu}" || return 1
+            if [[ "${1:-menu}" = menu || "${1:-menu}" = setup ]] &&
+                [ -f "$HOME/.config/deepal-obd/reports/connection" ] &&
+                [ ! -s "$DATA/.vps_lab" ]; then
+                vps_auto
+            fi ;;
         vps)     vps "$@" ;;
         survey)
             cd "$DATA" && PYTHONPATH="$APP" python3 -m deepal_s05 survey \
@@ -536,7 +562,7 @@ menu() {
                  "trip  สรุปทริป (km, kWh/100 km)" "log  ดูงานเบื้องหลัง"
                  "wifi  ดู/เรียง WiFi" "off  ปิดเครื่อง Pi" "reboot  รีสตาร์ท Pi"
                  "status  สถานะโหมดอัตโนมัติ" "web  ที่อยู่หน้า dashboard"
-                 "update  อัปเดตโปรแกรม" "pair  จับคู่กล่องใหม่" "tyres  เตือนยางอ่อน" "ออก")
+                 "update  อัปเดตโปรแกรม" "pair  จับคู่กล่องใหม่" "tyres  เตือนยางอ่อน" "link  เชื่อมรายงานส่วนตัว" "ออก")
     echo "เลือกหมายเลขแล้วกด Enter:"
     PS3="หมายเลข: "
     select item in "${items[@]}"; do
