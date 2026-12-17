@@ -32,11 +32,11 @@ def number(value, lo=-10000, hi=10000):
     return n if n is not None and lo <= n <= hi else None
 
 
-def read_blocks(path):
+def read_blocks(path, *, measurements_only=False):
     """Only one continuous session in memory. Cache hits skip CSV parsing."""
-    from .cli import PRIVATE_DIDS
-    vehicle = vehicles.deepal_s05()
-    known = discovery.known_keys(vehicle)
+    if not measurements_only:
+        from .cli import PRIVATE_DIDS
+        known = discovery.known_keys(vehicles.deepal_s05())
     block = []
     last_cells = None
     with open(path, newline="", encoding="utf-8", errors="replace") as f:
@@ -65,11 +65,6 @@ def read_blocks(path):
             }.items():
                 r[key] = number(row.get(key), *bounds)
             r["delta"] = number(row.get("cells_delta_mv") or row.get("cell_delta_mv"), 0, 2000)
-            r["research"] = {}
-            for did in formula_research.REFERENCE:
-                raw = row.get("ref_" + did)
-                if raw and re.fullmatch(r"(?:[0-9a-fA-F]{2}){1,2}", raw):
-                    r["research"]["7A1_" + did] = raw
             if r["soc"] is None:
                 continue
             if r["speed_kmh"] is None and r["motor_rpm"] is not None:
@@ -77,23 +72,31 @@ def read_blocks(path):
             amps, volts = r["pack_current"], r["pack_voltage"]
             r["power"] = (amps * volts / 1000 if amps is not None and volts
                           and 150 < volts < 600 and abs(amps) < 1000 else None)
-            pairs = [(key, row.get(col)) for col, key in columns.items() if row.get(col)]
-            for slot in ("1", "2"):
-                key = row.get("probe_id_" + slot)
-                if key:
-                    pairs.append((tuple(key.split("_")), row.get("probe_raw_" + slot)))
-            r["f264"] = None
-            for key, raw in pairs:
-                if not raw or not re.fullmatch(r"(?:[0-9a-fA-F]{2}){1,32}", raw):
-                    continue
-                if key == ("7A1", "F264") and len(raw) == 4:
-                    r["f264"] = int(raw, 16)
-                elif discovery.eligible_key(key, known, PRIVATE_DIDS):
-                    r["raw"][key] = bytes.fromhex(raw)
-                else:
-                    continue
-                if len(raw) <= 8:
-                    r["research"]["_".join(key)] = raw
+            if not measurements_only:
+                r["research"] = {}
+                for did in formula_research.REFERENCE:
+                    raw = row.get("ref_" + did)
+                    if raw and re.fullmatch(r"(?:[0-9a-fA-F]{2}){1,2}", raw):
+                        r["research"]["7A1_" + did] = raw
+                pairs = [(key, row.get(col)) for col, key in columns.items() if row.get(col)]
+                for slot in ("1", "2"):
+                    key = row.get("probe_id_" + slot)
+                    if key:
+                        pairs.append((tuple(key.split("_")), row.get("probe_raw_" + slot)))
+                r["f264"] = None
+                for key, raw in pairs:
+                    if not raw or not re.fullmatch(r"(?:[0-9a-fA-F]{2}){1,32}", raw):
+                        continue
+                    if key == ("7A1", "F264") and len(raw) == 4:
+                        r["f264"] = int(raw, 16)
+                    elif discovery.eligible_key(key, known, PRIVATE_DIDS):
+                        r["raw"][key] = bytes.fromhex(raw)
+                    else:
+                        continue
+                    if len(raw) <= 8:
+                        r["research"]["_".join(key)] = raw
+            if measurements_only and row.get("cells_fresh") == "0":
+                r["delta"] = number(row.get("cell_delta_mv"), 0, 2000)
             if row.get("cells_120") and row.get("cells_fresh") != "0":
                 cells = [number(row.get(k), 2, 4) for k in COLUMNS]
                 # Older firmware repeats cached values between cell scans.

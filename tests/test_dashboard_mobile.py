@@ -30,15 +30,27 @@ def test_lab_links_follow_available_routes(tmp_path, car_key, has_data):
         with pytest.raises(urllib.error.HTTPError) as denied:
             urllib.request.urlopen(base + "/lab")
         assert denied.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(base + "/replay")
+        assert denied.value.code == 401
         available = car_key == "deepal-s05" and has_data
         home = get("/")
         assert ('href="/lab"' in home) == available
         assert ('id="tabbar" hidden' in home) == (not has_data)
+        assert ('href="/replay"' in home) == available
         if has_data:
+            assert ('href="/replay"' in get("/tools")) == available
             assert ('href="/lab"' in get("/tools")) == available
         if available:
-            assert "data-appbar" in get("/lab")
+            assert 'href="/replay"' in get("/lab")
+            assert "data-appbar" in get("/replay")
+            with pytest.raises(urllib.error.HTTPError) as missing:
+                get("/replay?day=..%2F")
+            assert missing.value.code == 404
         else:
+            with pytest.raises(urllib.error.HTTPError) as missing:
+                get("/replay")
+            assert missing.value.code == 404
             with pytest.raises(urllib.error.HTTPError) as missing:
                 get("/lab")
             assert missing.value.code == 404
