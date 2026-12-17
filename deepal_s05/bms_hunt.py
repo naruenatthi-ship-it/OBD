@@ -98,8 +98,33 @@ def counters(rows):
     return out
 
 
+INDEX_MIN = {"samples": 12, "days": 2, "distinct": 3, "percent": 85}
+COUNTER_MIN = {"active": 3, "days": 2, "opposite": 1, "percent": 85}
+
+
+def grade(stats, requirements):
+    # Compare exact integer ratios, including at the decision boundary.
+    for key, goal in requirements.items():
+        if key == "percent":
+            if not stats["samples"] or 100 * stats["hits"] < goal * stats["samples"]:
+                return False
+        elif stats[key] < goal:
+            return False
+    return True
+
+
+def status_for(stats, requirements):
+    if grade(stats, requirements):
+        return "lead"
+    if (requirements == INDEX_MIN and stats["samples"] >= INDEX_MIN["samples"]
+            and stats["hits"] * 2 < stats["samples"]):
+        return "conflict"
+    return "testing"
+
+
 def report(trips):
     notes, leads = [], []
+    positions, counters = {}, {}
     for did, label in INDEX.items():
         samples = [(t["time"][:10], t["positions"][did]) for t in trips if did in t["positions"]]
         if not samples:
@@ -109,9 +134,13 @@ def report(trips):
         distinct = {i for _, s in samples for i in s[2]}
         days = {day for day, s in samples if s[1]}
         # Repeatedly pointing at the same cell does not establish a mapping.
-        ready = n >= 12 and len(days) >= 2 and len(distinct) >= 3 and hits >= .85*n
+        stats = {"samples": n, "hits": hits, "days": len(days), "distinct": len(distinct),
+                 "last_day": max(d for d, _ in samples)}
+        stats["state"] = status_for(stats, INDEX_MIN)
+        ready = stats["state"] == "lead"
+        positions[did] = stats
         status = "มีเบาะแส ยังไม่ยืนยัน" if ready else (
-            "ข้อมูลขัดแย้ง" if n >= 12 and hits < .5*n else "ยังสรุปไม่ได้")
+            "ข้อมูลขัดแย้ง" if stats["state"] == "conflict" else "ยังสรุปไม่ได้")
         notes.append("%s เทียบหมายเลข%s ตรง %d/%d รอบ · %s" %
                      (did, label, hits, n, status))
         if ready:
@@ -122,11 +151,16 @@ def report(trips):
             good = [(day, w) for day, w in windows if abs(w[0]-w[col]) <= 1 + .1*w[col]]
             # Require actual increases as well as a check in the other direction.
             active = [(d, w) for d, w in good if w[col] > w[3-col] and w[0] > 0]
-            ready = (len(active) >= 3 and len({d for d, _ in active}) >= 2 and
-                     any(w[col] < w[3-col] for _, w in good) and len(good) >= .85*len(windows))
+            stats = {"samples": len(windows), "hits": len(good), "active": len(active),
+                     "days": len({d for d, _ in active}),
+                     "opposite": sum(w[col] < w[3-col] for _, w in good),
+                     "last_day": max(d for d, _ in windows)}
+            stats["state"] = status_for(stats, COUNTER_MIN)
+            ready = stats["state"] == "lead"
+            counters["out" if col == 1 else "in"] = stats
             status = "มีเบาะแส ยังไม่ยืนยัน" if ready else "ยังสรุปไม่ได้"
             notes.append("F264 เทียบไฟ%sสะสมที่ 1 kWh ต่อหน่วย ใกล้เคียง %d/%d ช่วง · %s" %
                          (direction, len(good), len(windows), status))
             if ready:
                 leads.append(notes[-1])
-    return {"notes": notes, "leads": leads}
+    return {"notes": notes, "leads": leads, "positions": positions, "counters": counters}

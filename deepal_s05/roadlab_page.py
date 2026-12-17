@@ -7,6 +7,7 @@ from pathlib import Path
 from . import insights_page, progress, road_events, roadlab, ui
 
 TITLE = "วิเคราะห์อัตโนมัติ"
+CODE_LINK = '<a href="/codes" class="btn tonal">ความคืบหน้ารายรหัส</a> '
 CSS = """
 .lab-head { background:var(--accent-soft); color:var(--accent); }
 .lab-head strong { font-size:1.65rem; letter-spacing:-.03em; }
@@ -114,12 +115,12 @@ def baseline(entries):
 def render(report):
     if not report["trips"]:
         return ui.shell(TITLE, ui.empty("รอบันทึกจากรถอย่างน้อย 5 จุดต่อเนื่องกัน", "trend") +
-                        '<a href="/replay" class="btn">▶ ดูทริปย้อนหลัง</a>')
+                        CODE_LINK + '<a href="/replay" class="btn">▶ ดูทริปย้อนหลัง</a>')
     updated = escape(report["last"][:16].replace("T", " "))
     header = ('<section class="card lab-head"><strong>%d ช่วงการใช้งาน</strong>'
               '<p>ข้อมูลถึง %s · ผลเบื้องต้น ยังไม่ยืนยัน</p>' %
               (report["trips"], updated))
-    header += '<a href="/replay" class="btn">▶ ดูทริปย้อนหลัง</a>'
+    header += CODE_LINK + '<a href="/replay" class="btn">▶ ดูทริปย้อนหลัง</a>'
     header += paragraphs(progress.phone_lines(report))
     if report["skipped"]:
         header += "<p>ข้ามไฟล์ที่อ่านไม่สำเร็จ %d ไฟล์</p>" % report["skipped"]
@@ -163,5 +164,5 @@ def page(folder):
     if not report:
         return ui.shell(TITLE, ui.empty(
             "กำลังรอผลวิเคราะห์รอบแรกจาก VPS เมื่อ Pi เชื่อมต่ออินเทอร์เน็ต", "trend") +
-            '<a href="/replay" class="btn">▶ ดูทริปย้อนหลัง</a>')
+            CODE_LINK + '<a href="/replay" class="btn">▶ ดูทริปย้อนหลัง</a>')
     return render(report)

@@ -178,7 +178,11 @@ def report(trips):
                          "first_byte_changes": len(set(values)) > 1}
         if name == "700_F1FB":
             targets[name].update(min_c=min(values)-40, max_c=max(values)-40)
-    return {"evidence": {"targets": targets,
+    # Counts only. Do not put individual readings or session identifiers in the report.
+    sampled = {name: [len(pts), len({i for i, _ in pts}), trips[pts[-1][0]].get("time", "")[:10]]
+               for name, pts in groups.items() if pts}
+    return {"samples": sampled,
+            "evidence": {"targets": targets,
                          "soh": [[e[1], e[0], *e[3:]] for e in candidates],
                          "thermal": [[e[1], round(e[0], 3), *e[4:]] for e in thermal],
                          "fan": [e[0] for e in fan]},

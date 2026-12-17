@@ -303,6 +303,12 @@ LAB_LINK = ('<a class="item lab-link" href="/lab"><span class="badge k-csv">'
             '</span><span class="go">' + ui.icon("next") + '</span></a>')
 
 
+CODES_LINK = ('<a class="item lab-link" href="/codes"><span class="badge k-csv">'
+              + ui.icon("list") + '</span><span class="tx">'
+              '<b>ความคืบหน้ารายรหัส</b><small>ค้นหารหัส · ดูหลักฐาน · สิ่งที่ยังขาด</small>'
+              '</span><span class="go">' + ui.icon("next") + '</span></a>')
+
+
 REPLAY_LINK = ('<a class="item lab-link" href="/replay"><span class="badge k-csv">'
                + ui.icon("gauge") + '</span><span class="tx">'
                '<b>ดูทริปย้อนหลัง</b><small>เล่นซ้ำ · พลังงาน · ความร้อน · 120 เซลล์</small>'
@@ -310,7 +316,7 @@ REPLAY_LINK = ('<a class="item lab-link" href="/replay"><span class="badge k-csv
 
 
 def tools_page(local=False, lab=False):
-    parts = ['<div class="list">' + REPLAY_LINK + LAB_LINK + '</div>'] if lab else []
+    parts = ['<div class="list">' + CODES_LINK + REPLAY_LINK + LAB_LINK + '</div>'] if lab else []
     if local and lab:
         from . import report_link
         parts.append('<section class="card"><b>รายงานส่วนตัว · GitHub</b><p>%s</p>'
@@ -767,7 +773,7 @@ def make_server(poller, host="127.0.0.1", port=8000, data_dir=None,
     import hmac
     lab = bool(data_dir) and car_key == "deepal-s05"
     page = PAGE.replace("Deepal S05", html.escape(car_name))
-    page = page.replace("<!--lab-->", REPLAY_LINK + LAB_LINK if lab else "")
+    page = page.replace("<!--lab-->", CODES_LINK + REPLAY_LINK + LAB_LINK if lab else "")
     if data_dir:
         page = page.replace('id="tabbar" hidden', 'id="tabbar"')
     icon = []  # drawn on the first request, then kept
@@ -915,6 +921,14 @@ def make_server(poller, host="127.0.0.1", port=8000, data_dir=None,
                 self.send_body(icon[0], "image/png")
             elif data_dir and path == "/tools":
                 self.html(tools_page(local, lab))
+            elif lab and path in ("/codes", "/codes.json"):
+                from . import codes, codes_page
+                data = codes.snapshot(data_dir)
+                if path == "/codes.json":
+                    self.send_body(json.dumps(data, ensure_ascii=False, allow_nan=False).encode(),
+                                   "application/json; charset=utf-8")
+                else:
+                    self.html(codes_page.render(data))
             elif lab and path == "/replay":
                 from . import replay_page
                 query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
