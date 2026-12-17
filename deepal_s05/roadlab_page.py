@@ -144,7 +144,14 @@ def render(report):
          "</summary>" + events + "</details>"),
         ("ค้นหารูปแบบลมยาง", pressure),
         ("ทดสอบความหมายของ 7A1 F264", "<p class='muted'>เทียบกับพลังงานจากแรงดัน"
-         "และกระแสที่วัดได้จริง</p>" + tests)]
+         "และกระแสที่วัดได้จริง</p>" + tests),
+        ("ทดสอบรหัส BMS", "<p class='muted'>เทียบ F254–F257 กับลำดับที่อ่านได้จาก"
+         " 120 เซลล์และจุดวัด 16 + 4 จุด เฉพาะรอบที่อ่านใหม่ ข้ามค่าซ้ำเกินหนึ่งในสี่"
+         " ลำดับจริงในแพ็กยังไม่ยืนยัน · เทียบ F264 กับไฟเข้าและออกแยกกัน"
+         " เมื่อใช้หรือรับไฟสุทธิอย่างน้อย 5 kWh</p>" +
+         (paragraphs(report.get("bms_tests", {}).get("notes", [])) or
+          "<p>รอข้อมูลสำหรับเปรียบเทียบ</p>")),
+    ]
     body = header + insights_page.shortcuts(report) + "</section>" + "".join(
         '<section id="lab-%d" class="card lab-section"><h2>%s</h2>%s</section>' % (i, *pair)
         for i, pair in enumerate(sections))

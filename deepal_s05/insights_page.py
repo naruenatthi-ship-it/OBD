@@ -121,7 +121,7 @@ def shortcuts(report):
                     "%s · สุทธิ %.2f kWh · ชาร์จกลับ %.2f kWh" %
                     (d["start"][:16].replace("T", " "), d["kwh"], d["regen_kwh"]))
     labels = {2: "เหตุการณ์", 3: "ระยะทาง", 4: "ชาร์จ DC", 5: "จอด", 6: "มอเตอร์",
-              7: "บาลานซ์", 8: "สูตร", 10: "เซลล์", 12: "ลมยาง"}
+              7: "บาลานซ์", 8: "สูตร", 10: "เซลล์", 12: "ลมยาง", 14: "รหัส BMS"}
     return out + '<div class="lab-jump">' + "".join(
         '<a href="#lab-%d">%s</a>' % (i, name) for i, name in labels.items()) + '</div>'
 

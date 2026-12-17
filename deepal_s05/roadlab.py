@@ -10,7 +10,7 @@ from statistics import median
 import sys
 import tempfile
 
-from . import (blackbox, formula_research, signal_hunt, trip_insights,
+from . import (blackbox, bms_hunt, formula_research, signal_hunt, trip_insights,
                cell_history, discovery, pids, predict, pressure_search,
                road_events, snapshot, vehicles)
 
@@ -89,6 +89,9 @@ def read_blocks(path, *, measurements_only=False):
                         continue
                     if key == ("7A1", "F264") and len(raw) == 4:
                         r["f264"] = int(raw, 16)
+                    elif key == ("7A1", "F255") and len(raw) == 2:
+                        r["raw"][key] = bytes.fromhex(raw)
+                        continue
                     elif discovery.eligible_key(key, known, PRIVATE_DIDS):
                         r["raw"][key] = bytes.fromhex(raw)
                     else:
@@ -104,6 +107,8 @@ def read_blocks(path, *, measurements_only=False):
                                           row.get("cells_fresh") == "1"):
                     r["cells"] = last_cells = cells
                     r["delta"] = round(1000 * (max(cells) - min(cells)), 1)
+                    if not measurements_only:
+                        r["positions"] = bms_hunt.positions(row, r)
             block.append(r)
         if block:
             yield block
@@ -209,6 +214,7 @@ def summarize(rows, faults=None):
             "cold": road_events.startup_readings(rows),
             "profiles": profiles, "events": counts, "changes": changes,
             "windows": road_events.energy_windows(rows),
+            "positions": bms_hunt.summarize(rows), "counters": bms_hunt.counters(rows),
             "cells": cell_history.summarize(rows),
             "pressure": pressure_search.summarize(rows)}
 
@@ -248,7 +254,7 @@ def analyze(folder, research=False):
         try:
             stat = path.stat()
             day_faults = [e for e in faults if e[0][:10].replace("-", "") == path.stem[6:]]
-            stamp = [stat.st_mtime_ns, stat.st_size, day_faults]
+            stamp = [stat.st_mtime_ns, stat.st_size, day_faults, "bms-indices-v1"]
             day = read_json(target)
             if not isinstance(day, dict) or day.get("stamp") != stamp:
                 blocks = [summarize(rows, day_faults) for rows in read_blocks(path)
@@ -279,6 +285,7 @@ def analyze(folder, research=False):
     hunt = signal_hunt.report(trips[-120:])
     sources = formula_research.catalog(folder) if research else {}
     return {"survey": survey_progress(folder),
+            "bms_tests": bms_hunt.report(trips),
             "hunt": hunt, "insights": trip_insights.report(folder, trips),
             "clips": blackbox.timeline(trips, faults),
             "research": formula_research.rank(trips, sources),

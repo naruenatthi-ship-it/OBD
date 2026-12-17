@@ -296,6 +296,7 @@ class Autopilot:
         keys = load_watch(data_dir, private) if watch is None else watch
         self.watch = self.make_watch(keys)
         os.makedirs(data_dir, exist_ok=True)
+        self.position_cursor = 0
         self.discovery = None
         if self.watch_from_file and getattr(vehicle, "key", None) == "deepal-s05":
             try:
@@ -451,7 +452,7 @@ class Autopilot:
         self.state.update(discovery={"error": "พักการวิเคราะห์อัตโนมัติ"
                                      "ชั่วคราว ยังบันทึกการขับตามปกติ"})
 
-    def discovery_keys(self, pace):
+    def discovery_keys(self, pace, fresh=False):
         if not self.discovery or pace:
             return []
         # Preserve explicitly selected watch lists. Broad BMS lists from
@@ -468,17 +469,34 @@ class Autopilot:
             if self.watch.rounds and self.watch.rounds % 60 == 0:
                 self.watch.lengths = survey_lengths(self.data_dir)
             excluded = set(self.watch.keys) | self.watch.refused
+            # Use one existing slot after a fresh sweep for an index check.
+            # Only use single-byte replies observed in this car's survey.
+            position = None
+            if fresh:
+                from .bms_hunt import PROBES
+                # With a broad custom list only revisit a key already in it.
+                choices = [k for k in PROBES if (k in self.watch.keys) == custom
+                           and k not in self.watch.refused and self.discovery.eligible(k)
+                           and self.watch.lengths.get(k) == 1]
+                if choices:
+                    position = choices[self.position_cursor % len(choices)]
+                    self.position_cursor += 1
             # Track the two-byte F264 value as raw evidence only. Both
             # existing decoders are experimental and disagree on its units.
             energy_key = ("7A1", "F264")
             if self.watch.rounds % 3 == 0 and energy_key not in excluded and \
                     0xF264 not in self.private:
+                if position:
+                    return [energy_key, position]
                 if custom:
                     return [energy_key]
                 return [energy_key] + self.discovery.select(
                     self.watch.lengths, excluded, focus=False)
             if custom:
-                return []
+                return [position] if position else []
+            if position:
+                return [position] + self.discovery.select(
+                    self.watch.lengths, excluded | {position}, focus=False)
             # Share the second slot with thermal and capacity leads. Never
             # expand the local survey or displace the full rotation.
             if self.watch.rounds % 6 == 1:
@@ -598,15 +616,18 @@ class Autopilot:
             lap = self.watch.lap_s
             try:
                 pace = self.watch_pace(now)
-                selected = self.discovery_keys(pace)
+                selected = self.discovery_keys(pace, fresh=bool(
+                    evidence.get("cells_fresh") and snap.arrays.get("cells")))
                 extra = self.watch.round(self.elm, pace or
                                          WATCH_PER_ROUND - len(selected))
                 # Fixed slots avoid rewriting the day's CSV for every new DID.
                 if self.discovery and not pace:
                     learned = dict(extra)
                     for slot, key in enumerate(selected, 1):
-                        self.watch.read_one(self.elm, key, learned)
-                        raw = learned.get("did_%s_%s" % key)
+                        column = "did_%s_%s" % key
+                        if not learned.get(column) and key not in self.watch.refused:
+                            self.watch.read_one(self.elm, key, learned)
+                        raw = learned.get(column)
                         if raw:
                             evidence["probe_id_%d" % slot] = "_".join(key)
                             evidence["probe_raw_%d" % slot] = raw

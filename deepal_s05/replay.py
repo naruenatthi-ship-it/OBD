@@ -8,6 +8,7 @@ import re
 import threading
 
 from . import predict, roadlab
+from .road_events import split_power
 
 MAX_STEP = 30
 MAX_TRIPS = 16
@@ -30,16 +31,6 @@ def days(folder):
         except (ValueError, OSError):
             pass
     return sorted(result, reverse=True)
-
-
-def split_power(a, b, dt):
-    """Integrate a linear ramp on each side of zero; both results in kWh."""
-    if a * b < 0:
-        positive = max(a, b) ** 2 / abs(a - b)
-        negative = min(a, b) ** 2 / abs(a - b)
-    else:
-        positive, negative = max(a + b, 0), max(-a - b, 0)
-    return positive * dt / 7200, negative * dt / 7200
 
 
 def evenly_spaced(items, n):

@@ -912,10 +912,10 @@ def cmd_checkup(args):
     print("ผลรวม: %s %s\n" % (alerts.LEVEL_ICON[level],
                               alerts.LEVEL_TEXT[level]))
     print("SOC %s%%  SOH %s%%  ส่วนต่างเซลล์ %s mV  แบต %s-%s °C"
-          "  หัวชาร์จ %s °C  แบต 12V %s V" % (
+          "  แบต 12V %s V" % (
               fmt(values.get("soc")), fmt(values.get("soh")),
               fmt(values.get("delta_mv")), fmt(values.get("batt_temp_min")),
-              fmt(values.get("batt_temp_max")), fmt(values.get("charge_temp")),
+              fmt(values.get("batt_temp_max")),
               fmt(values.get("aux_12v"))))
     for sig in args.custom:
         print("%s %s %s" % (sig.label, fmt(values.get(sig.key)), sig.unit))

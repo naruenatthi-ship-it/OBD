@@ -76,7 +76,7 @@ SIGNALS = [
            lambda d, c: d[0] - 40),
     # On a Thai S05 56.1 this read 10 C (once 35 C) while AC charging in
     # 30 C weather, so it is probably not the charge port temperature
-    Signal("charge_temp", "อุณหภูมิหัวชาร์จ", 0xF255, "C", 1, EXPERIMENTAL,
+    Signal("charge_temp", "F255 สูตรเดิม (ยังไม่ยืนยัน)", 0xF255, "C", 1, EXPERIMENTAL,
            lambda d, c: (d[0] - 32) / 1.8,
            "รถไทย 56.1 อ่านได้ 10 °C ตอนชาร์จ น่าจะไม่ใช่อุณหภูมิหัวชาร์จ"),
     Signal("soh", "SOH", 0xF27D, "%", 3, CANDIDATE,

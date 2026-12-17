@@ -141,4 +141,5 @@ def phone_lines(report):
     tyres = len(report.get("pressure", []))
     lines.append("ลมยางพบเบาะแส %d กลุ่ม · ยังไม่ยืนยัน" % tyres if tyres else
                  "ลมยางยังไม่พบรหัสที่เข้าเกณฑ์")
+    lines.extend(report.get("bms_tests", {}).get("leads", [])[:6])
     return lines

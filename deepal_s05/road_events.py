@@ -127,6 +127,16 @@ def startup_readings(rows):
     return readings
 
 
+def split_power(a, b, dt):
+    """Integrate a linear ramp on each side of zero; both results in kWh."""
+    if a * b < 0:
+        positive = max(a, b) ** 2 / abs(a - b)
+        negative = min(a, b) ** 2 / abs(a - b)
+    else:
+        positive, negative = max(a + b, 0), max(-a - b, 0)
+    return positive * dt / 7200, negative * dt / 7200
+
+
 def energy_windows(rows):
     """Independent F264 intervals. Integrate signed terminal power, never
     extrapolate across missing measurements or a gap in a drive."""
